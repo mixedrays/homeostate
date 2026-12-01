@@ -35,8 +35,8 @@ interface Tracked {
   changedOutside: boolean;
   /** Keys a checkpoint saw both in the store and in the document. */
   held: Set<string>;
-  /** The peer's `documentKeys`, and what it returned last. */
   documentKeys: (() => Iterable<string>) | undefined;
+  /** What `documentKeys` returned last. */
   ownKeys: Set<string>;
 }
 

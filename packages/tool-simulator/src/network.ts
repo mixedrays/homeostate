@@ -88,9 +88,8 @@ export interface NetworkOptions {
    * come after each delivery and when `advance` or `settle` returns. A key deleted during a
    * delivery, such as by a store subscriber or a timer, is reported as lost: pass `false`.
    *
-   * The check reads a document through its backend, so it misses a key deleted on the document
-   * directly while the backend shows an older state, and reports that key as lost when the
-   * delete reaches another peer. Give such peers `documentKeys`.
+   * A key deleted on a document directly while its backend shows an older state is reported as
+   * lost too, unless the peer gives `documentKeys`.
    */
   checkLostKeys?: boolean;
 }
