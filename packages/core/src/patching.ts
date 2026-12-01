@@ -1,11 +1,6 @@
 import type { EditStep, ListChange, RecordChange } from "./change.js";
 import { getChanges } from "./diff.js";
-import { isRecord, PROTO_KEY } from "./json.js";
-
-const isPlain = (value: object): boolean => {
-  const prototype: unknown = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-};
+import { isPlainObject, isRecord, PROTO_KEY } from "./json.js";
 
 /**
  * Replaces non-plain objects with plain copies and drops own `__proto__` keys, at any depth.
@@ -17,7 +12,8 @@ const toPlain = (value: unknown): unknown => {
     return value;
 
   const source = value as Record<string, unknown>;
-  let copy = Array.isArray(value) || isPlain(value) ? undefined : copyOf(value);
+  let copy =
+    Array.isArray(value) || isPlainObject(value) ? undefined : copyOf(value);
   for (const key of Object.keys(source)) {
     if (key === PROTO_KEY) delete (copy ??= copyOf(value))[key];
     else {

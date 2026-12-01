@@ -6,7 +6,7 @@ import {
   type RecordChange,
 } from "./change.js";
 import { getChanges, type DiffOptions } from "./diff.js";
-import { isRecord, kindOf, toJsonValue } from "./json.js";
+import { isRecord, kindOf, resolvedToJsonValue, resolveJson } from "./json.js";
 
 /**
  * How one store or document writes into its containers. `applyChanges` decides *what* to write;
@@ -74,7 +74,9 @@ const walkEdit = (
 ): void => {
   const { key } = change;
   // Steps before an edit step are final, so `key` is also its index in `next`.
-  const nextChild = (next as Record<string | number, unknown>)[key];
+  const raw = (next as Record<string | number, unknown>)[key];
+  // Resolved, as the diff compared it.
+  const nextChild = options.json ? resolveJson(raw, key) : raw;
   const child = ops.get(container, key);
   const at = [...path, key];
   if (ops.kind(child) === change.kind) {
@@ -107,7 +109,7 @@ const walkEdit = (
   ops.set(
     container,
     key,
-    options.json ? toJsonValue(nextChild) : nextChild,
+    options.json ? resolvedToJsonValue(nextChild) : nextChild,
     path,
   );
 };
