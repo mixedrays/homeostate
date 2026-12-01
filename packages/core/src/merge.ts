@@ -5,8 +5,9 @@ import {
   jsonEntry,
   jsonEqual,
   jsonItem,
-  jsonItemEqual,
   PROTO_KEY,
+  resolvedJsonEqual,
+  resolveJson,
 } from "./json.js";
 
 export interface MergeOptions {
@@ -114,9 +115,12 @@ const primitiveEntry = (key: string, value: unknown): string | undefined =>
     ? JSON.stringify([key, value])
     : undefined;
 
-/** Each primitive entry of `item`, as `primitiveEntry` names it, if `item` is a record. */
-const primitiveEntries = (item: unknown): string[] => {
-  const record = jsonItem(item);
+/**
+ * Each primitive entry of `item`, the item at `index` of its array, as `primitiveEntry` names
+ * it, if `item` is a record.
+ */
+const primitiveEntries = (item: unknown, index: number): string[] => {
+  const record = jsonItem(item, index);
   if (!isRecord(record)) return [];
   const entries: string[] = [];
   for (const key of Object.keys(record)) {
@@ -141,7 +145,7 @@ const indexEntries = (items: readonly unknown[]): EntryIndex => {
   const owners = new Map<string, number>();
   // A loop, since `forEach` skips holes.
   for (let index = 0; index < items.length; index++) {
-    entries.push(primitiveEntries(items[index]));
+    entries.push(primitiveEntries(items[index], index));
     for (const entry of entries[index])
       owners.set(entry, owners.has(entry) ? -1 : index);
   }
@@ -177,20 +181,21 @@ const uncrossed = (
 };
 
 /**
- * What became of `base` where a script paired it with `side`, the item at `index` of the edited
+ * What became of `base[item]` where a script paired it with `side[index]`, an item of the edited
  * array, as `getChanges` decides it: kept when they are equal as JSON, edited when they are two
  * records, two arrays, or two strings that are text, and replaced otherwise.
  */
 const pairedFate = (
-  base: unknown,
-  side: unknown,
+  base: readonly unknown[],
+  item: number,
+  side: readonly unknown[],
+  index: number,
   text: TextPolicy | undefined,
   path: Path,
-  index: number,
 ): Fate => {
-  const from = jsonItem(base);
-  const to = jsonItem(side);
-  if (jsonItemEqual(from, to)) return "kept";
+  const from = jsonItem(base[item], item);
+  const to = jsonItem(side[index], index);
+  if (resolvedJsonEqual(from, to)) return "kept";
   return editedInPlace(from, to, text, [...path, index])
     ? "edited"
     : "replaced";
@@ -299,7 +304,7 @@ const matchByUniqueValues = (
       for (const [pairedItem, pairedIndex] of [...pairs, [end, to] as const]) {
         const count = Math.min(pairedItem - item, pairedIndex - index);
         for (let i = 0; i < count; i++, item++, index++) {
-          fates[item] = pairedFate(base[item], side[index], text, path, index);
+          fates[item] = pairedFate(base, item, side, index, text, path);
           at[item] = index;
         }
         for (; item < pairedItem; item++) {
@@ -308,7 +313,7 @@ const matchByUniqueValues = (
         }
         for (; index < pairedIndex; index++) inserted[pairedItem].push(index);
         if (pairedItem < end) {
-          fates[item] = pairedFate(base[item], side[index], text, path, index);
+          fates[item] = pairedFate(base, item, side, index, text, path);
           at[item++] = index++;
         }
       }
@@ -434,7 +439,7 @@ const mergeRecords = (
   if (
     (remoteUnchanged || sameChange) &&
     unchanged.every((key) =>
-      jsonEqual(jsonEntry(base, key), jsonEntry(remote, key)),
+      resolvedJsonEqual(jsonEntry(base, key), jsonEntry(remote, key)),
     )
   )
     return found(
@@ -488,12 +493,14 @@ const mergeArrays = (
       remote,
       (item, inLocal, inRemote, at) => {
         // An item a side kept is equal to the base item, so the merge is the other side's.
-        if (ours.fates[item] === "kept") return jsonItem(remote[inRemote]);
-        if (theirs.fates[item] === "kept") return jsonItem(local[inLocal]);
+        if (ours.fates[item] === "kept")
+          return jsonItem(remote[inRemote], inRemote);
+        if (theirs.fates[item] === "kept")
+          return jsonItem(local[inLocal], inLocal);
         return merge(
-          jsonItem(base[item]),
-          jsonItem(local[inLocal]),
-          jsonItem(remote[inRemote]),
+          jsonItem(base[item], item),
+          jsonItem(local[inLocal], inLocal),
+          jsonItem(remote[inRemote], inRemote),
           text,
           [...path, at],
         );
@@ -527,7 +534,8 @@ const merge = (
   path: Path,
   report?: Report,
 ): unknown => {
-  if (jsonEqual(base, local)) return found(report, "local unchanged", remote);
+  if (resolvedJsonEqual(base, local))
+    return found(report, "local unchanged", remote);
   // A side that has not changed may share its values with `base`.
   if (base === remote) return found(report, "remote unchanged", local);
   if (local === remote) return found(report, "same change", local);
@@ -535,8 +543,10 @@ const merge = (
     return mergeRecords(base, local, remote, text, path, report);
   if (Array.isArray(base) && Array.isArray(local) && Array.isArray(remote))
     return mergeArrays(base, local, remote, text, path, report);
-  if (jsonEqual(base, remote)) return found(report, "remote unchanged", local);
-  if (jsonEqual(local, remote)) return found(report, "same change", local);
+  if (resolvedJsonEqual(base, remote))
+    return found(report, "remote unchanged", local);
+  if (resolvedJsonEqual(local, remote))
+    return found(report, "same change", local);
   if (remote === undefined && editedInPlace(base, local, text, path))
     return found(report, "merged", undefined);
   if (
@@ -552,7 +562,8 @@ const merge = (
  * Merges `local` and `remote`, two JSON values that both descend from `base`, so that each keeps
  * its own changes from `base`. `undefined` stands for an absent value, and is returned when the
  * merge leaves the value absent. Values compare as `JSON.stringify` would store them; see
- * `toJsonValue`. No input is mutated.
+ * `toJsonValue`. A value with a `toJSON` method, such as a `Date`, is merged as its result.
+ * No input is mutated.
  *
  * - Records merge key by key. `__proto__` keys are ignored.
  * - Arrays merge item by item, each side's items matched with `base`'s by value, then by an
@@ -580,4 +591,11 @@ export const mergeConcurrent = (
   local: unknown,
   remote: unknown,
   options: MergeOptions = {},
-): unknown => merge(base, local, remote, options.text, []);
+): unknown =>
+  merge(
+    resolveJson(base, ""),
+    resolveJson(local, ""),
+    resolveJson(remote, ""),
+    options.text,
+    [],
+  );

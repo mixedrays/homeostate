@@ -64,9 +64,11 @@ their text-policy paths. Update containers immutably to retain this shortcut: co
 container along a changed path and reuse the rest. A changed record still compares its own
 keys, and a changed array still matches items by value.
 
-Use plain JSON data: `Date`, `Map` and `Set` contents are not compared, and cyclic data is
-unsupported. Record keys are compared as own properties, and a `__proto__` key is ignored on
-both sides.
+Use plain JSON data; cyclic data is unsupported. Without `json`, a `Date`, `Map` or `Set`
+compares as a record of its own enumerable entries, which it lacks, so a change to it is not
+found. With `json: true`, values compare as `JSON.stringify` would store them, so a `Date`
+compares as its ISO string. Record keys are compared as own properties, and a `__proto__` key is
+ignored on both sides.
 
 ```ts title="get-changes-example.ts"
 import { getChanges } from "@homeostate/core";
@@ -210,22 +212,35 @@ console.log(getChanges(before, after));
 declare const toJsonValue: (value: unknown) => unknown;
 ```
 
-Returns `value` as `JSON.stringify` would store it: object entries holding `undefined` or a
-function are left out; array items holding them, and holes, become `null`, and so do `NaN` and
-infinite numbers; own `__proto__` keys are dropped. Only the containers on a path to a changed value are copied, and a value
-that is already JSON is returned as is.
+Returns `value` as `JSON.stringify` would store it. An object with a `toJSON` method is replaced
+by its result, called with the object's key as `JSON.stringify` calls it, so a `Date` becomes its
+ISO string, or `null` if it is invalid. Any other object, such as a `Map`, a `Set` or a class
+instance, becomes a plain object of its own enumerable entries, so a `Map` or `Set` becomes `{}`.
+Object entries holding `undefined`, a function or a symbol are left out; array items holding
+them, and holes, become `null`, and so do `NaN` and infinite numbers; own `__proto__` keys are
+dropped. Only the containers on a path to a changed value are copied, and a value that is
+already JSON is returned as is.
 
 `getChanges` with `json: true` applies the same rule to both sides as it diffs, and passes only
-the values its changes carry through `toJsonValue`. CRDT libraries reject `undefined` and
-functions, so a backend sets it on `write(next, previous)`. Without it, an `undefined` array
+the values its changes carry through `toJsonValue`. CRDT libraries reject `undefined`, functions
+and symbols, and would store a `Date` as an empty map, so a backend sets it on
+`write(next, previous)`. Without it, an `undefined` array
 item the document holds as `null` would be rewritten on every write, and diffing against
 `previous` could delete entries the document never held.
 
 ```ts title="to-json-value-example.ts"
 import { toJsonValue } from "@homeostate/core";
 
-console.log(toJsonValue({ a: undefined, list: [1, undefined], fn: () => 1 }));
-// { list: [1, null] }
+console.log(
+  toJsonValue({
+    a: undefined,
+    list: [1, undefined, Symbol("x")],
+    fn: () => 1,
+    when: new Date(0),
+    tags: new Set(["a"]),
+  }),
+);
+// { list: [1, null, null], when: "1970-01-01T00:00:00.000Z", tags: {} }
 ```
 
 ## jsonEqual
@@ -234,13 +249,15 @@ console.log(toJsonValue({ a: undefined, list: [1, undefined], fn: () => 1 }));
 declare const jsonEqual: (a: unknown, b: unknown) => boolean;
 ```
 
-Returns whether `a` and `b` are equal as `JSON.stringify` would store them: object entries
-holding `undefined` or a function are absent; array items holding them, and holes, equal
-`null`, and so do `NaN` and infinite numbers. Records compare their own keys only, so a key named after
-an `Object.prototype` member, such as `constructor` or `toString`, is never found on an object
-that lacks it, and `__proto__` keys are ignored on both sides. It is the equality the sync
-engine uses to tell whether a key changed. Pass it JSON values: any other object, such as a
-`Date`, compares as a record of its own enumerable entries.
+Returns whether `a` and `b` are equal as `JSON.stringify` would store them; see
+[toJsonValue](#tojsonvalue). An object with a `toJSON` method compares as its result, so a `Date`
+equals its ISO string; any other object compares as a record of its own enumerable entries, so
+a `Map` or `Set` equals `{}`. Object entries holding `undefined`, a function or a symbol are
+absent; array items holding them, and holes, equal `null`, and so do `NaN` and infinite numbers.
+Values that are the same object are equal without a `toJSON` call. Records compare their own
+keys only, so a key named after an `Object.prototype` member, such as `constructor` or
+`toString`, is never found on an object that lacks it, and `__proto__` keys are ignored on both
+sides. It is the equality the sync engine uses to tell whether a key changed.
 
 ```ts title="json-equal-example.ts"
 import { jsonEqual } from "@homeostate/core";
@@ -251,6 +268,10 @@ console.log(
 // true
 console.log(jsonEqual({}, { constructor: "x" }));
 // false
+console.log(
+  jsonEqual({ when: new Date(0) }, { when: "1970-01-01T00:00:00.000Z" }),
+);
+// true
 ```
 
 ## keepIdentity
@@ -303,8 +324,10 @@ declare const mergeConcurrent: (
 
 Merges `local` and `remote`, two JSON values that both descend from `base`, so that each keeps
 its own changes from `base`. `undefined` stands for an absent value, and is returned for a value
-the merge leaves absent. Object entries holding `undefined` or a function are absent, and such
-array items are `null`, as `JSON.stringify` would store them. Neither input is mutated.
+the merge leaves absent. Values merge as `JSON.stringify` would store them; see
+[toJsonValue](#tojsonvalue). An object with a `toJSON` method, such as a `Date`, merges as its
+result, object entries holding `undefined`, a function or a symbol are absent, and such array
+items are `null`. Neither input is mutated.
 
 | What changed                                                                | Result                                                                                                                                     |
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |

@@ -10,11 +10,12 @@ import {
   isAbsent,
   isRecord,
   jsonItem,
-  jsonItemEqual,
   kindOf,
   PROTO_KEY,
+  resolvedJsonEqual,
+  resolvedToJsonValue,
+  resolveJson,
   toJsonPrimitive,
-  toJsonValue,
 } from "./json.js";
 import type { JsonObject, JsonObjectInput } from "./types.js";
 
@@ -77,9 +78,15 @@ const nestedChanges = (
 const isSame = (a: unknown, b: unknown): boolean =>
   a === b || (Number.isNaN(a) && Number.isNaN(b));
 
-/** A value a change carries: with `options.json`, as JSON would store it. */
+/** A value a change carries: with `options.json`, a resolved value as JSON would store it. */
 const written = (value: unknown, options: DiffOptions): unknown =>
-  options.json ? toJsonValue(value) : value;
+  options.json ? resolvedToJsonValue(value) : value;
+
+/** Items `start` to `end` of `array`, each resolved with `jsonItem`. */
+const jsonItems = (array: unknown[], start: number, end: number): unknown[] =>
+  Array.from({ length: end - start }, (_, i) =>
+    jsonItem(array[start + i], start + i),
+  );
 
 /**
  * Returns the ordered edit script that turns `a` into `b`, without mutating either. Equal values
@@ -222,22 +229,29 @@ const getArrayChanges = (
   options: DiffOptions,
 ): ListChange[] => {
   if (a === b) return [];
-  const equal = options.json ? jsonItemEqual : deepEqual;
+  const json = options.json === true;
   const [start, end] = commonEnds(a.length, b.length, (i, j) =>
-    equal(a[i], b[j]),
+    json
+      ? a[i] === b[j] || resolvedJsonEqual(jsonItem(a[i], i), jsonItem(b[j], j))
+      : deepEqual(a[i], b[j]),
   );
-  const from = a.slice(start, a.length - end);
-  const to = b.slice(start, b.length - end);
+  // With `json`, resolved once each, rather than on every comparison of the edit script.
+  const from = json
+    ? jsonItems(a, start, a.length - end)
+    : a.slice(start, a.length - end);
+  const to = json
+    ? jsonItems(b, start, b.length - end)
+    : b.slice(start, b.length - end);
+  const equal = json ? resolvedJsonEqual : deepEqual;
   const changes: ListChange[] = [];
   let index = start;
   let deleted: number[] = [];
   let inserted: number[] = [];
-  const itemOf = options.json ? jsonItem : (value: unknown) => value;
 
   const flush = (): void => {
     const pairs = Math.min(deleted.length, inserted.length);
     for (let i = 0; i < pairs; i++) {
-      const next = itemOf(to[inserted[i]]);
+      const next = to[inserted[i]];
       const nested = nestedChanges(
         from[deleted[i]],
         next,
@@ -263,11 +277,10 @@ const getArrayChanges = (
         count: deleted.length - pairs,
       });
     for (let i = pairs; i < inserted.length; i++) {
-      const next = itemOf(to[inserted[i]]);
       changes.push({
         type: "insert",
         key: index,
-        value: written(next, options),
+        value: written(to[inserted[i]], options),
       });
       index++;
     }
@@ -288,6 +301,14 @@ const getArrayChanges = (
   return changes;
 };
 
+/** The entry of `record` at `property` as the diff compares it: resolved with `json`. */
+const entryOf = (
+  record: Record<string, unknown>,
+  property: string,
+  json: boolean,
+): unknown =>
+  json ? resolveJson(record[property], property) : record[property];
+
 const getRecordChanges = (
   a: Record<string, unknown>,
   b: Record<string, unknown>,
@@ -296,34 +317,40 @@ const getRecordChanges = (
 ): RecordChange[] => {
   if (a === b) return [];
   const changes: RecordChange[] = [];
-  const absent = (value: unknown): boolean =>
-    options.json === true && isAbsent(value);
-  const same = (x: unknown, y: unknown): boolean =>
-    options.json ? toJsonPrimitive(x) === toJsonPrimitive(y) : isSame(x, y);
+  const json = options.json === true;
 
-  for (const property of Object.keys(a))
-    if (
-      property !== PROTO_KEY &&
-      !absent(a[property]) &&
-      (!hasOwn(b, property) || absent(b[property]))
-    )
+  // An entry both hold by identity is unchanged, so it is skipped before any `toJSON` call.
+  for (const property of Object.keys(a)) {
+    if (property === PROTO_KEY) continue;
+    const kept = hasOwn(b, property);
+    if (kept && a[property] === b[property]) continue;
+    if (json && isAbsent(entryOf(a, property, json))) continue;
+    if (!kept || (json && isAbsent(entryOf(b, property, json))))
       changes.push({ type: "delete", key: property });
+  }
 
-  for (const [property, value] of Object.entries(b)) {
-    if (property === PROTO_KEY || absent(value)) continue;
-    if (!hasOwn(a, property) || absent(a[property]))
+  for (const property of Object.keys(b)) {
+    if (property === PROTO_KEY) continue;
+    const held = hasOwn(a, property);
+    if (held && a[property] === b[property]) continue;
+    const value = entryOf(b, property, json);
+    if (json && isAbsent(value)) continue;
+    const previous = held ? entryOf(a, property, json) : undefined;
+    if (!held || (json && isAbsent(previous)))
       changes.push({
         type: "insert",
         key: property,
         value: written(value, options),
       });
     else {
-      // The value is unchanged, so neither its path nor, for a string, the text policy is
-      // needed. `NaN`, which is not `===` to itself, falls through to `same`.
-      if (a[property] === value) continue;
-      const nested = nestedChanges(a[property], value, path, property, options);
+      const nested = nestedChanges(previous, value, path, property, options);
       if (nested === null) {
-        if (!same(a[property], value))
+        // `NaN`, which is not `===` to itself, is compared here.
+        if (
+          json
+            ? toJsonPrimitive(previous) !== toJsonPrimitive(value)
+            : !isSame(previous, value)
+        )
           changes.push({
             type: "update",
             key: property,
