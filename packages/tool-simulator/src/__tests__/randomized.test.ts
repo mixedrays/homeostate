@@ -202,7 +202,12 @@ describe("randomized runs on Yjs with a Y.UndoManager on each peer", () => {
         trackedOrigins: new Set([backend.origin]),
         captureTimeout: 0,
       });
-      return { backend, doc: createYjsPersistable(doc) };
+      return {
+        backend,
+        doc: createYjsPersistable(doc),
+        // An undo deletes keys on the document while the backend may still show them.
+        documentKeys: () => doc.getMap("shared").keys(),
+      };
     };
     return runRandomized<TodoState>({
       seed,
@@ -213,9 +218,6 @@ describe("randomized runs on Yjs with a Y.UndoManager on each peer", () => {
         latency: [0, 20],
         reorder: seed % 2 === 0,
         dropRate: seed % 3 === 0 ? 0.1 : 0,
-        // An undo deletes keys on the document, not the store, which the check can misreport
-        // as lost while a Yjs update waits for an earlier one.
-        checkLostKeys: false,
       },
       createPeer: (index) => todoPeer(docs, index).setup,
     });

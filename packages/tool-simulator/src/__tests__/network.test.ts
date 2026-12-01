@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
+import * as Y from "yjs";
 import type { PersistableDoc, StoreAdapter } from "@homeostate/core";
 import { createMemoryBackend } from "@homeostate/core/testing";
+import { createYjsBackend, createYjsPersistable } from "@homeostate/crdt-yjs";
 import {
   ConvergenceError,
   createNetwork,
@@ -507,7 +509,73 @@ describe("the lost key check", () => {
     expect(peer.backend.read()).not.toHaveProperty("title");
     expect(second.store.getState().title).toBe("");
   });
+
+  it("leaves out a key an undo deletes on a Yjs document that has a gap", async () => {
+    network = createNetwork({ seed: 19, latency: 10 });
+    const peers = [0, 1, 2].map((index) => {
+      const doc = new Y.Doc();
+      doc.clientID = index + 1;
+      const backend = createYjsBackend(doc, "shared");
+      const persistable = holdable(createYjsPersistable(doc));
+      const peer = todoPeer(() => ({ backend, doc: persistable }), index, {
+        documentKeys: () => doc.getMap("shared").keys(),
+      });
+      network?.addPeer(peer.setup);
+      return { ...peer, backend, persistable };
+    });
+    await network.settle();
+    const [writer, undoer] = peers;
+    const undoManager = new Y.UndoManager(undoer.backend.map, {
+      trackedOrigins: new Set([undoer.backend.origin]),
+    });
+    undoer.store.setState({ extra: "mine" } as Partial<TodoState>);
+    await network.settle();
+
+    // The second update reaches the undoer first, so its backend shows the state before the gap.
+    writer.persistable.holdBack();
+    writer.store.setState({ title: "draft" });
+    writer.store.setState({ title: "final" });
+    await network.advance(10);
+    undoManager.undo();
+    await network.settle();
+
+    writer.persistable.release();
+    await network.settle();
+    network.expectConverged();
+    for (const { store } of peers)
+      expect(store.getState()).not.toHaveProperty("extra");
+  });
 });
+
+/** `doc`, able to keep its next update from the network until `release()`. */
+const holdable = (doc: PersistableDoc) => {
+  const listeners = new Set<(update: Uint8Array) => void>();
+  let holding = false;
+  let held: Uint8Array | undefined;
+  doc.subscribe((update) => {
+    if (holding) {
+      holding = false;
+      held = update;
+    } else listeners.forEach((listener) => listener(update));
+  });
+  return {
+    ...doc,
+    subscribe: (onUpdate: (update: Uint8Array) => void) => {
+      listeners.add(onUpdate);
+      return () => {
+        listeners.delete(onUpdate);
+      };
+    },
+    holdBack: () => {
+      holding = true;
+    },
+    release: () => {
+      const update = held;
+      held = undefined;
+      if (update) listeners.forEach((listener) => listener(update));
+    },
+  };
+};
 
 describe.each([["a stand-in", createStandIn] as const, ...backends])(
   "the lost key check on %s",
