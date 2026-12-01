@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { jsonEqual, toJsonValue } from "../index.js";
 import {
   nonJsonWrites,
@@ -65,6 +65,31 @@ describe("jsonEqual", () => {
       expect(jsonEqual(expected, next)).toBe(true);
     },
   );
+
+  it("compares a Date as its ISO string and a Map as {}", () => {
+    const iso = "1970-01-01T00:00:00.000Z";
+
+    expect(jsonEqual(new Date(0), iso)).toBe(true);
+    expect(jsonEqual({ d: [new Date(0)] }, { d: [iso] })).toBe(true);
+    expect(jsonEqual(new Date(0), new Date(0))).toBe(true);
+    expect(jsonEqual(new Date(0), new Date(1))).toBe(false);
+    expect(jsonEqual({ d: new Date(NaN) }, { d: null })).toBe(true);
+    expect(jsonEqual(new Map([["a", 1]]), {})).toBe(true);
+    expect(jsonEqual({ a: { toJSON: () => undefined } }, {})).toBe(true);
+  });
+
+  it("calls toJSON only on values that differ by identity", () => {
+    const toJSON = vi.fn(() => "X");
+    const shared = { toJSON };
+
+    expect(jsonEqual(shared, shared)).toBe(true);
+    expect(jsonEqual({ a: shared }, { a: shared })).toBe(true);
+    expect(jsonEqual([shared], [shared])).toBe(true);
+    expect(toJSON).not.toHaveBeenCalled();
+
+    expect(jsonEqual({ a: shared }, { a: "X" })).toBe(true);
+    expect(toJSON).toHaveBeenCalledWith("a");
+  });
 
   it("tells different values apart at any depth", () => {
     expect(jsonEqual({ a: [{ b: 1 }] }, { a: [{ b: 2 }] })).toBe(false);

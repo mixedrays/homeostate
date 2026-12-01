@@ -719,6 +719,28 @@ describe("getChanges", () => {
       },
     );
 
+    it("diffs a Date as its ISO string, so one the document holds as a string is unchanged", () => {
+      const iso = "1970-01-01T00:00:00.000Z";
+
+      expect(getChanges({ d: iso }, { d: new Date(0) }, json)).toEqual([]);
+      expect(getChanges({ d: [iso] }, { d: [new Date(0)] }, json)).toEqual([]);
+      expect(getChanges({ d: new Date(0) }, { d: new Date(5) }, json)).toEqual([
+        { type: "update", key: "d", value: "1970-01-01T00:00:00.005Z" },
+      ]);
+      expect(
+        getChanges({ d: [new Date(0)] }, { d: [new Date(5)] }, json),
+      ).toEqual([
+        {
+          type: "edit",
+          key: "d",
+          kind: "list",
+          changes: [
+            { type: "update", key: 0, value: "1970-01-01T00:00:00.005Z" },
+          ],
+        },
+      ]);
+    });
+
     it("finds no change in entries that are the same as JSON, NaN and infinite numbers included", () => {
       const record = { n: 1 };
       expect(

@@ -60,10 +60,16 @@ concurrent write that wins over a write back is written over again and not repor
 starts the count again.
 
 Synced state must be plain JSON: objects, arrays, strings, numbers, booleans and `null`.
-A top-level function, such as an action, stays local. Other values such as `Date`, `Map` or `Set` are
-neither diffed nor synced. The supplied backends store `undefined` and nested functions as
-`JSON.stringify` does: object entries holding them are left out, and such array items become
-`null`. They store `NaN` and infinite numbers as `null`, as it does too.
+A top-level function, such as an action, stays local. Every other value is diffed and synced as
+`JSON.stringify` stores it. An object with a `toJSON` method is stored as its result, so a `Date`
+becomes its ISO string, or `null` if it is invalid. Any other object, such as a `Map`, a `Set` or
+a class instance, is stored as a plain object of its own enumerable entries, so a `Map` or `Set`
+becomes `{}`. Object entries holding `undefined`, a function or a symbol are left out, and such
+array items become `null`. `NaN` and infinite numbers become `null` too.
+
+Peers read what is stored: a `Date` reaches them as its ISO string, not as a `Date`, and the store
+that wrote it reads the string too once it applies a remote change. Keep timestamps in synced
+state as strings or numbers, and convert them where the app reads them.
 
 Numbers are JavaScript doubles, on every supplied backend. An integer beyond
 `Number.MAX_SAFE_INTEGER`, such as `2 ** 53 + 2` or `1e21`, reads back as the number written,

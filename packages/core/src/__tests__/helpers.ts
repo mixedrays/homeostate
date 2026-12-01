@@ -170,6 +170,59 @@ export const nonJsonWrites: [string, JsonObject, JsonObject, JsonObject][] = [
     { a: NaN, list: [Infinity, -Infinity] },
     { a: null, list: [null, null] },
   ],
+  ["a Date", {}, { when: new Date(0) }, { when: "1970-01-01T00:00:00.000Z" }],
+  [
+    "a Date replacing another",
+    { when: "1970-01-01T00:00:00.000Z" },
+    { when: new Date(5) },
+    { when: "1970-01-01T00:00:00.005Z" },
+  ],
+  ["an invalid Date", { when: "x" }, { when: new Date(NaN) }, { when: null }],
+  [
+    "a Map and a Set",
+    { m: { a: 1 } },
+    { m: new Map([["a", 1]]), s: new Set([1]) },
+    { m: {}, s: {} },
+  ],
+  [
+    "objects with toJSON",
+    { b: 1 },
+    {
+      a: { toJSON: () => "X", a: 1 },
+      b: { toJSON: () => ({ c: [1, undefined], d: new Date(0) }), e: 1 },
+      c: { toJSON: () => undefined },
+    },
+    { a: "X", b: { c: [1, null], d: "1970-01-01T00:00:00.000Z" } },
+  ],
+  [
+    "toJSON given its key",
+    {},
+    {
+      a: { toJSON: (key: string) => key },
+      list: [{ toJSON: (key: string) => key }],
+    },
+    { a: "a", list: ["0"] },
+  ],
+  [
+    "symbols",
+    { top: 1 },
+    { top: Symbol("x"), nested: { s: Symbol("y"), a: 1 }, list: [Symbol("z")] },
+    { nested: { a: 1 }, list: [null] },
+  ],
+  [
+    "values JSON cannot hold in an array",
+    { list: [1] },
+    {
+      list: [
+        new Date(0),
+        new Map([["a", 1]]),
+        new Set([1]),
+        { toJSON: () => "X", a: 1 },
+        { s: Symbol("x"), a: 1 },
+      ],
+    },
+    { list: ["1970-01-01T00:00:00.000Z", {}, {}, "X", { a: 1 }] },
+  ],
 ];
 
 /** Keys that `in` finds on every object, because `Object.prototype` has members by these names. */

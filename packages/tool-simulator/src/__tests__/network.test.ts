@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { createStore } from "zustand/vanilla";
 import type { PersistableDoc, StoreAdapter } from "@homeostate/core";
 import { createMemoryBackend } from "@homeostate/core/testing";
+import { createZustandAdapter } from "@homeostate/store-zustand";
 import {
   ConvergenceError,
   createNetwork,
@@ -209,6 +211,103 @@ describe.each(backends)("%s peers", (_name, docs) => {
     await network.settle();
 
     network.expectConverged();
+  });
+
+  describe("values JSON cannot hold", () => {
+    /** Two peers on plain records, with the errors their engines report and peer 0's writes. */
+    const createPeers = async () => {
+      network = createNetwork({ seed: 3, checkLostKeys: false });
+      const errors: unknown[] = [];
+      let writes = 0;
+      const stores = [0, 1].map((index) => {
+        const store = createStore<Record<string, unknown>>(() => ({}));
+        const { backend, doc } = docs(index);
+        network!.addPeer({
+          adapter: createZustandAdapter(store),
+          backend: {
+            ...backend,
+            write: (next, previous) => {
+              if (index === 0) writes++;
+              backend.write(next, previous);
+            },
+          },
+          doc,
+          config: { onError: (error) => errors.push(error) },
+        });
+        return store;
+      });
+      await network.settle();
+      return { network, stores, errors, writes: () => writes };
+    };
+
+    const values: [string, unknown, unknown][] = [
+      ["a Date", new Date(0), "1970-01-01T00:00:00.000Z"],
+      ["an invalid Date", new Date(NaN), null],
+      ["a Map", new Map([["a", 1]]), {}],
+      ["a Set", new Set([1]), {}],
+      ["an object with toJSON", { toJSON: () => "X", a: 1 }, "X"],
+      ["an object holding a symbol", { s: Symbol("x"), a: 1 }, { a: 1 }],
+    ];
+
+    it.each(values)(
+      "sync %s as JSON.stringify stores it",
+      async (_, value, expected) => {
+        const { network, stores, errors } = await createPeers();
+
+        stores[0].setState({ v: value });
+        await network.settle();
+
+        expect(stores[1].getState().v).toStrictEqual(expected);
+        expect(errors).toEqual([]);
+        expect(network.differences()).toEqual([]);
+      },
+    );
+
+    it("sync them inside an array, with null for a symbol", async () => {
+      const { network, stores, errors } = await createPeers();
+
+      stores[0].setState({
+        v: [...values.map(([, value]) => value), Symbol("x")],
+      });
+      await network.settle();
+
+      expect(stores[1].getState().v).toStrictEqual([
+        ...values.map(([, , expected]) => expected),
+        null,
+      ]);
+      expect(errors).toEqual([]);
+      expect(network.differences()).toEqual([]);
+    });
+
+    it("sync a Date that replaces another", async () => {
+      const { network, stores, errors } = await createPeers();
+      stores[0].setState({ v: new Date(0) });
+      await network.settle();
+
+      stores[0].setState({ v: new Date(5) });
+      await network.settle();
+
+      expect(stores[1].getState().v).toBe("1970-01-01T00:00:00.005Z");
+      expect(errors).toEqual([]);
+      expect(network.differences()).toEqual([]);
+    });
+
+    it("write a Date once, and take its ISO string on the next remote change", async () => {
+      const { network, stores, errors, writes } = await createPeers();
+
+      stores[0].setState({ v: new Date(0) });
+      await network.settle();
+      stores[1].setState({ other: 1 });
+      await network.settle();
+
+      expect(writes()).toBe(1);
+      expect(stores[0].getState()).toEqual({
+        v: "1970-01-01T00:00:00.000Z",
+        other: 1,
+      });
+      expect(errors).toEqual([]);
+      expect(network.differences()).toEqual([]);
+    });
   });
 });
 

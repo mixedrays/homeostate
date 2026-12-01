@@ -18,6 +18,7 @@ import {
   jsonEqual,
   kindOf,
   PROTO_KEY,
+  resolvedJsonEqual,
 } from "./json.js";
 
 /** A store's or backend's state, or a slice; not `JsonObject`, as a store may hold functions. */
@@ -40,7 +41,7 @@ const changedPaths = (
     const y = jsonEntry(b, key);
     if (x === y) continue;
     if (isRecord(x) && isRecord(y)) changedPaths(x, y, [...at, key], paths);
-    else if (!jsonEqual(x, y)) paths.push([...at, key]);
+    else if (!resolvedJsonEqual(x, y)) paths.push([...at, key]);
   }
   return paths;
 };
@@ -618,11 +619,12 @@ export function createSyncEngine<S extends object>(
     for (const [id, { path }] of contradictions)
       if (
         !changed.has(id) &&
-        !jsonEqual(valueAt(previous, path), valueAt(remote, path))
+        !resolvedJsonEqual(valueAt(previous, path), valueAt(remote, path))
       )
         contradictions.delete(id);
     const contradicted = paths.every(
-      (path) => !jsonEqual(valueAt(previous, path), valueAt(remote, path)),
+      (path) =>
+        !resolvedJsonEqual(valueAt(previous, path), valueAt(remote, path)),
     );
     for (const path of paths) {
       const id = pathId(path);
