@@ -29,6 +29,11 @@ export const siteNav = [
   { label: "Packages", to: site.packagesPage },
 ] as const;
 
+export const llmLinks = [
+  { label: "llms.txt", href: "/llms.txt" },
+  { label: "llms-full.txt", href: "/llms-full.txt" },
+] as const;
+
 /**
  * `role` names one of the group's packages; a package introduction's title leads with its label
  * and role ("Yjs CRDT backend"), since its H1 is the package name.

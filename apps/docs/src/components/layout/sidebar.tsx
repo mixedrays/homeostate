@@ -8,6 +8,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import type { NavLink, NavPackage, NavSection } from "@/content/types.ts";
+import { llmLinks } from "@/site.config.ts";
 
 function NavList({
   links,
@@ -108,6 +109,21 @@ export function Sidebar({
               pathname={pathname}
               onNavigate={onNavigate}
             />
+          )}
+          {section.id === "guides" && (
+            <ul className="flex flex-col gap-0.5">
+              {llmLinks.map((link) => (
+                <li key={link.href}>
+                  <a
+                    href={link.href}
+                    onClick={onNavigate}
+                    className="block rounded-md px-2 py-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    {link.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
           )}
           {section.packages.length > 0 && (
             <div className="flex flex-col gap-0.5">
