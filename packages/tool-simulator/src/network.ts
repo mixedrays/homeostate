@@ -35,6 +35,13 @@ export interface PeerSetup<S extends object = any> {
    * after `settle()` to model an app that waits for its provider to sync first.
    */
   connect?: boolean;
+  /**
+   * The document's top-level keys as they are, for the lost key check. Pass it when a test
+   * deletes keys on the document directly, such as with `Y.UndoManager`, while the backend may
+   * show an older state: a Yjs backend does while an update waits for an earlier one. For
+   * `createYjsBackend(doc, "shared")`, `() => doc.getMap("shared").keys()`.
+   */
+  documentKeys?: () => Iterable<string>;
 }
 
 /** A peer on the network: its setup and the sync engine running between its store and backend. */
@@ -80,6 +87,9 @@ export interface NetworkOptions {
    * in a step, or in a test's own change, between `advance` and `settle` calls. Checkpoints
    * come after each delivery and when `advance` or `settle` returns. A key deleted during a
    * delivery, such as by a store subscriber or a timer, is reported as lost: pass `false`.
+   *
+   * A key deleted on a document directly while its backend shows an older state is reported as
+   * lost too, unless the peer gives `documentKeys`.
    */
   checkLostKeys?: boolean;
 }
@@ -410,7 +420,7 @@ export function createNetwork(options: NetworkOptions = {}): Network {
         syncedState: () => asJson(engine.getSyncedState()),
       };
       peers.push(peer);
-      lostKeys?.addPeer(peer);
+      lostKeys?.addPeer(peer, setup.documentKeys);
       unsubscribers.push(
         setup.doc.subscribe((update) => {
           lostKeys?.changed(peer, !delivering);

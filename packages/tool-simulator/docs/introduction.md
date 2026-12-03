@@ -67,6 +67,7 @@ the simulator works with any backend that has one.
 | `config`         |            | Passed to `createSyncEngine`; its `filter`, `keys` and `omit` also decide what is compared |
 | `name`           | `peer-<n>` | Names the peer in errors                                                                   |
 | `connect`        | `true`     | Whether to connect the engine as the peer joins                                            |
+| `documentKeys`   |            | The document's own top-level keys, for the [lost key check](#lost-keys)                    |
 
 `addPeer` returns the peer, with its `engine` and `syncedState()`, the store's synced keys as
 JSON. `network.peers` lists every peer in the order they joined.
@@ -157,6 +158,22 @@ store first, but never reported wrongly.
 A top-level key deleted during a delivery, such as by a store subscriber or a timer, is
 reported as lost when the delete reaches the other peers. Pass `checkLostKeys: false` for such
 tests.
+
+The check reads each document through its backend. A Yjs backend shows the state from before
+a gap, while an update waits for an earlier one, so a key your test deletes on the document
+directly in the meantime, such as with `Y.UndoManager`, goes unseen and is reported as lost
+when the delete reaches the other peers. Give such peers `documentKeys`, which returns the
+document's top-level keys as they are; a key that leaves them outside a delivery is deleted:
+
+```ts
+const doc = new Y.Doc();
+network.addPeer({
+  adapter: createZustandAdapter(store),
+  backend: createYjsBackend(doc, "shared"),
+  doc: createYjsPersistable(doc),
+  documentKeys: () => doc.getMap("shared").keys(),
+});
+```
 
 ## Convergence
 
@@ -263,7 +280,8 @@ const addTodo: RandomAction = (peer, random) =>
 ```
 
 An action may delete a store's top-level keys: it runs between deliveries, so the delete does
-not count as a [lost key](#lost-keys) when it reaches the other peers.
+not count as a [lost key](#lost-keys) when it reaches the other peers. An action that deletes
+them on a Yjs document directly, such as an undo, needs `documentKeys` on each peer.
 
 `createRandom(seed)` makes the same kind of seeded source: `next()`, `int(max)`, `chance(p)`
 and `pick(items)`.

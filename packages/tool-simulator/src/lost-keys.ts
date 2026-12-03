@@ -35,6 +35,9 @@ interface Tracked {
   changedOutside: boolean;
   /** Keys a checkpoint saw both in the store and in the document. */
   held: Set<string>;
+  documentKeys: (() => Iterable<string>) | undefined;
+  /** What `documentKeys` returned last. */
+  ownKeys: Set<string>;
 }
 
 /**
@@ -43,7 +46,7 @@ interface Tracked {
  */
 export interface LostKeyCheck {
   /** Start tracking a peer, before it links and connects. */
-  addPeer: (peer: Peer) => void;
+  addPeer: (peer: Peer, documentKeys?: () => Iterable<string>) => void;
   /** The peer's document changed; `outside` when no delivery is running. */
   changed: (peer: Peer, outside: boolean) => void;
   /**
@@ -97,6 +100,15 @@ export function createLostKeyCheck(seed: number): LostKeyCheck {
     state.store = store;
   };
 
+  /** Reread the document's own keys; with `outside`, mark those that left it as deleted. */
+  const readOwnKeys = (state: Tracked, outside: boolean): void => {
+    if (!state.documentKeys) return;
+    const keys = new Set(state.documentKeys());
+    if (outside)
+      for (const key of state.ownKeys) if (!keys.has(key)) deleted.add(key);
+    state.ownKeys = keys;
+  };
+
   const hold = (peer: Peer, state: Tracked, keys: Iterable<string>): void => {
     for (const key of keys) {
       if (state.held.has(key) || deleted.has(key)) continue;
@@ -111,13 +123,15 @@ export function createLostKeyCheck(seed: number): LostKeyCheck {
   };
 
   return {
-    addPeer: (peer) => {
+    addPeer: (peer, documentKeys) => {
       tracked.set(peer, {
         store: storeKeys(peer),
         doc: undefined,
         lastDoc: undefined,
         changedOutside: false,
         held: new Set(),
+        documentKeys,
+        ownKeys: new Set(documentKeys?.()),
       });
     },
 
@@ -128,6 +142,7 @@ export function createLostKeyCheck(seed: number): LostKeyCheck {
       state.changedOutside = true;
       // A key added and removed again before the next delivery still counts as deleted.
       noteRemovals(state, storeKeys(peer));
+      readOwnKeys(state, true);
     },
 
     beforeDeliveries: (peers) => {
@@ -159,6 +174,7 @@ export function createLostKeyCheck(seed: number): LostKeyCheck {
       const appeared = [...store].filter((key) => !state.store.has(key));
       state.store = store;
       hold(peer, state, appeared);
+      readOwnKeys(state, false);
     },
   };
 }
