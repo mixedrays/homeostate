@@ -1,5 +1,5 @@
 import { ChevronRightIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { cn } from "cn";
 import {
@@ -8,17 +8,24 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import type { NavLink, NavPackage, NavSection } from "@/content/types.ts";
+import { llmLinks } from "@/site.config.ts";
+
+const linkClass =
+  "block rounded-md px-2 py-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 
 function NavList({
   links,
   pathname,
   onNavigate,
   className,
+  children,
 }: {
   links: NavLink[];
   pathname: string;
   onNavigate?: () => void;
   className?: string;
+  /** Extra `<li>`s after the links. */
+  children?: ReactNode;
 }) {
   return (
     <ul className={cn("flex flex-col gap-0.5", className)}>
@@ -32,7 +39,7 @@ function NavList({
               onClick={onNavigate}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "block rounded-md px-2 py-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                linkClass,
                 active && "bg-muted font-medium text-foreground",
               )}
             >
@@ -41,6 +48,7 @@ function NavList({
           </li>
         );
       })}
+      {children}
     </ul>
   );
 }
@@ -102,12 +110,26 @@ export function Sidebar({
           <h2 className="mb-1.5 px-2 text-xs font-medium tracking-wide text-muted-foreground/80 uppercase">
             {section.title}
           </h2>
-          {section.links.length > 0 && (
+          {(section.links.length > 0 || section.id === "guides") && (
             <NavList
               links={section.links}
               pathname={pathname}
               onNavigate={onNavigate}
-            />
+            >
+              {/* Resource routes, not router pages: a <Link> would 404. */}
+              {section.id === "guides" &&
+                llmLinks.map((link) => (
+                  <li key={link.href}>
+                    <a
+                      href={link.href}
+                      onClick={onNavigate}
+                      className={linkClass}
+                    >
+                      {link.label}
+                    </a>
+                  </li>
+                ))}
+            </NavList>
           )}
           {section.packages.length > 0 && (
             <div className="flex flex-col gap-0.5">

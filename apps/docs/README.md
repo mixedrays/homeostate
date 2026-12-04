@@ -8,6 +8,8 @@ a plain-markdown twin at the same URL plus `.md`, for LLMs and agents:
 - `/llms.txt` indexes every page; `/llms-full.txt` has all of them in one file, and each package
   has its own under `/docs/<package>/`
 
+The site-wide files are linked in the docs sidebar under Guides.
+
 ```bash
 pnpm docs                              # dev server on http://localhost:5190
 pnpm --filter @homeostate/docs build   # static site in apps/docs/build/client

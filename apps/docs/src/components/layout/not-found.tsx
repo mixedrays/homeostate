@@ -1,7 +1,9 @@
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
-import { site } from "@/site.config.ts";
+import { llmLinks, site } from "@/site.config.ts";
 import { SiteHeader } from "./site-header.tsx";
+
+const [llmsIndex] = llmLinks;
 
 export function NotFound() {
   // React hoists these into <head>; no route that renders this page has a `meta` export.
@@ -24,7 +26,7 @@ export function NotFound() {
         </p>
         <div className="mt-8 flex gap-3">
           <Button render={<Link to={site.docsHome} />}>Getting started</Button>
-          <Button variant="outline" render={<a href="/llms.txt" />}>
+          <Button variant="outline" render={<a href={llmsIndex.href} />}>
             Index of every page
           </Button>
         </div>

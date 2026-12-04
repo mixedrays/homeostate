@@ -16,7 +16,7 @@ import { renderFragment } from "@/content/markdown.server.ts";
 import type { PackageSummary } from "@/content/types.ts";
 import { pageMeta } from "@/lib/meta.ts";
 import { siteUrl } from "@/lib/site-url.ts";
-import { groups, site, siteNav } from "@/site.config.ts";
+import { groups, llmLinks, site, siteNav } from "@/site.config.ts";
 
 export async function loader() {
   const manifest = getManifest();
@@ -123,10 +123,7 @@ const footerColumns: {
   },
   {
     title: "For LLMs",
-    links: [
-      { label: "llms.txt", href: "/llms.txt" },
-      { label: "llms-full.txt", href: "/llms-full.txt" },
-    ],
+    links: [...llmLinks],
   },
 ];
 
