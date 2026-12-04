@@ -157,6 +157,7 @@ describe("createCrdtBackend", () => {
     const doc = createDoc({ count: 1, label: "a" });
     const backend = createCrdtBackend(partsOver(doc));
     (doc.root as Plain).count = 2;
+    (doc.root as Plain).extra = 1;
 
     backend.write({ count: 1, label: "b" });
 
