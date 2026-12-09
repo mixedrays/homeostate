@@ -225,6 +225,44 @@ export const nonJsonWrites: [string, JsonObject, JsonObject, JsonObject][] = [
   ],
 ];
 
+/** An emoji cut in half by `slice`, as code cutting a string by UTF-16 length leaves it. */
+export const cutEmoji = "hi 🙂🙂".slice(0, 4);
+
+/**
+ * State holding `cutEmoji` as a plain string, a text, a record key and an array item, and what
+ * every backend stores for it: each lone surrogate replaced by U+FFFD.
+ */
+export const loneSurrogates = {
+  next: {
+    plain: cutEmoji,
+    text: cutEmoji,
+    m: { [cutEmoji]: 1, ok: "🙂" },
+    list: [cutEmoji, { [cutEmoji]: cutEmoji }],
+  },
+  expected: {
+    plain: "hi \uFFFD",
+    text: "hi \uFFFD",
+    m: { "hi \uFFFD": 1, ok: "🙂" },
+    list: ["hi \uFFFD", { "hi \uFFFD": "hi \uFFFD" }],
+  },
+  text: (path: readonly (string | number)[]) => path[0] === "text",
+};
+
+/** The strings and record keys in `value`, at any depth, that hold a lone surrogate. */
+export const illFormedStrings = (value: unknown): string[] => {
+  if (typeof value === "string")
+    return /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(
+      value,
+    )
+      ? [value]
+      : [];
+  if (value === null || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, item]) => [
+    ...(Array.isArray(value) ? [] : illFormedStrings(key)),
+    ...illFormedStrings(item),
+  ]);
+};
+
 /** Keys that `in` finds on every object, because `Object.prototype` has members by these names. */
 export const prototypeMemberKeys = [
   "constructor",

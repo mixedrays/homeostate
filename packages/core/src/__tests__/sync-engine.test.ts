@@ -20,6 +20,7 @@ import { createMemoryBackend, type MemoryBackend } from "../testing.js";
 import {
   addTodo,
   createTestStore,
+  cutEmoji,
   deepFreeze,
   deleteTodo,
   prototypeHijacks,
@@ -1585,6 +1586,138 @@ describe("createSyncEngine", () => {
 
       expect(previous.at(-1)).toBeUndefined();
       expect(backend.read()).toEqual(toggleTodo(threeTodos(), "1"));
+    });
+  });
+
+  describe("lone surrogates", () => {
+    const replaced = "hi \uFFFD";
+    let warn: MockInstance<typeof console.warn>;
+    beforeEach(() => {
+      warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    it("gives the store U+FFFD for the ones it writes, as the backend holds, and warns once", () => {
+      const { backend, previous } = checkedBackend();
+      const store = createTestStore<Record<string, unknown>>({});
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+
+      store.setState({ name: cutEmoji, m: { [cutEmoji]: 1 } });
+      store.setState({ ...store.getState(), list: [cutEmoji] });
+
+      const expected = {
+        name: replaced,
+        m: { [replaced]: 1 },
+        list: [replaced],
+      };
+      expect(store.getState()).toEqual(expected);
+      expect(backend.read()).toEqual(expected);
+      expect(previous.at(-1)).toEqual({
+        name: replaced,
+        m: { [replaced]: 1 },
+      });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]![0]).toContain("U+FFFD");
+    });
+
+    it("keeps the store's objects that hold none", () => {
+      const backend = createMemoryBackend();
+      const todos = [{ title: "🙂" }];
+      const store = createTestStore<Record<string, unknown>>({ todos });
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+
+      store.setState({ ...store.getState(), name: cutEmoji });
+
+      expect(store.getState().todos).toBe(todos);
+      expect(store.getState().name).toBe(replaced);
+    });
+
+    it.each([
+      ["inserted among moved items", [2, "new", 0, 1]],
+      ["replacing an item", [0, "new", 2]],
+      ["after removed items", [2, "new"]],
+      ["replacing every item", ["new", "new", "new"]],
+    ] as [string, (number | "new")[]][])(
+      "replaces them in array items %s, keeping the items it held",
+      (_, layout) => {
+        const backend = createMemoryBackend();
+        const items = [{ t: "a" }, { t: "b" }, { t: "c" }];
+        const store = createTestStore<Record<string, unknown>>({
+          list: items,
+        });
+        createSyncEngine({ backend, adapter: store.adapter }).connect();
+
+        store.setState({
+          list: layout.map((at) =>
+            at === "new" ? { t: cutEmoji } : items[at],
+          ),
+        });
+
+        const list = store.getState().list as { t: string }[];
+        layout.forEach((at, index) => {
+          if (at === "new") expect(list[index]).toEqual({ t: replaced });
+          else expect(list[index]).toBe(items[at]);
+        });
+        expect(backend.read()).toEqual({ list });
+      },
+    );
+
+    it("writes nothing more for a store that keeps the replaced string", () => {
+      const backend = createMemoryBackend();
+      const store = createTestStore<Record<string, unknown>>({});
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+      store.setState({ name: cutEmoji });
+      const write = vi.spyOn(backend, "write");
+
+      store.setState({ ...store.getState(), other: 1 });
+
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(backend.read()).toEqual({ name: replaced, other: 1 });
+    });
+
+    it("seeds them as U+FFFD, in the store too", () => {
+      const backend = createMemoryBackend();
+      const store = createTestStore<Record<string, unknown>>({
+        name: cutEmoji,
+      });
+
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+
+      expect(backend.read()).toEqual({ name: replaced });
+      expect(store.getState()).toEqual({ name: replaced });
+    });
+
+    it("writes back one the store derives during an apply as U+FFFD", () => {
+      const backend = createMemoryBackend();
+      const store = createTestStore<Record<string, unknown>>({}, (state) =>
+        typeof state.long === "string" && state.short === undefined
+          ? { ...state, short: state.long.slice(0, 4) }
+          : state,
+      );
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+
+      backend.receive({ long: "hi 🙂🙂" });
+
+      expect(store.getState()).toEqual({ long: "hi 🙂🙂", short: replaced });
+      expect(backend.read()).toEqual({ long: "hi 🙂🙂", short: replaced });
+    });
+
+    it("merges an unwritten local change holding one with a remote change", () => {
+      const backend = createMemoryBackend({ a: 0 });
+      const store = createTestStore<Record<string, unknown>>({ a: 0 });
+      createSyncEngine({
+        backend,
+        adapter: store.adapter,
+        schedule: () => {},
+      }).connect();
+
+      backend.receive({ a: 1 });
+      store.setState({ ...store.getState(), name: cutEmoji });
+
+      expect(store.getState()).toEqual({ a: 1, name: replaced });
+      expect(backend.read()).toEqual({ a: 1, name: replaced });
     });
   });
 

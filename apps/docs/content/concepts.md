@@ -71,6 +71,12 @@ Peers read what is stored: a `Date` reaches them as its ISO string, not as a `Da
 that wrote it reads the string too once it applies a remote change. Keep timestamps in synced
 state as strings or numbers, and convert them where the app reads them.
 
+A string or key holding a lone surrogate, half of a character such as an emoji, as cutting a
+string by UTF-16 length with `slice` leaves it, is stored with U+FFFD (`�`) in its place, as
+every CRDT library stores it. The engine gives the store that wrote it the replaced string at
+once, so the store holds what its peers hold, and warns once in development. Cut strings by code
+point, such as with `Array.from(text).slice(0, 80).join("")`, to keep whole characters.
+
 Numbers are JavaScript doubles, on every supplied backend. An integer beyond
 `Number.MAX_SAFE_INTEGER`, such as `2 ** 53 + 2` or `1e21`, reads back as the number written,
 but has only a double's precision: `2 ** 53 + 1` is already `2 ** 53`. Keep ids and amounts

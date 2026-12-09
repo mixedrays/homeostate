@@ -572,6 +572,13 @@ disconnected. Its values are the store's own, by identity, and are not turned in
 backend's state after `JSON.parse(JSON.stringify(...))`. Like `connect()`, it throws a
 `TypeError` when `getState()` does not return an object.
 
+Before the engine writes the store's synced state, it replaces each lone surrogate in its strings
+and keys, half of a character such as an emoji left by `slice`, with U+FFFD, as every backend
+stores it; see [toJsonValue](./diffing.md#tojsonvalue). The engine never hears of its own writes,
+so it also gives the store the replaced state through `setState`, and the store holds what every
+peer holds. It warns once in development the first time it replaces one. It replaces them only
+in plain objects and arrays: a `Date` or a class instance in the store stays as it is.
+
 ## StoreAdapter
 
 ```ts

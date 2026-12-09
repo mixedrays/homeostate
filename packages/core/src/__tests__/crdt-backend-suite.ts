@@ -9,8 +9,11 @@ import {
   addTodo,
   concurrentReplacements,
   createTestStore,
+  cutEmoji,
   deleteTodo,
   expectOneWrittenValue,
+  illFormedStrings,
+  loneSurrogates,
   manyTodos,
   nonJsonWrites,
   prototypeHijacks,
@@ -427,6 +430,66 @@ export const describeCrdtBackend = <D>(
           expect(written.read()).toStrictEqual(expected);
         },
       );
+
+    scenario(
+      "writes strings and keys with a lone surrogate as U+FFFD, and rewrites them without an update",
+    ).run(() => {
+      const { next, expected, text } = loneSurrogates;
+      const doc = createDoc();
+      const written = backend(doc, { text });
+
+      written.write(next);
+
+      expect(written.read()).toEqual(expected);
+      expect(illFormedStrings(written.read())).toEqual([]);
+      const onUpdate = vi.fn();
+      onLocalUpdate?.(doc, onUpdate);
+      written.write(next);
+      written.write(next, next);
+      expect(onUpdate).not.toHaveBeenCalled();
+      if (exchange) {
+        const other = createDoc();
+        exchange(doc, other);
+        expect(backend(other, { text }).read()).toEqual(expected);
+      }
+    });
+
+    scenario(
+      "edits a text that held a lone surrogate into %j, keeping its other characters",
+    ).each<[string, string]>(
+      [
+        [`${cutEmoji}!`, "hi \uFFFD!"],
+        [`${cutEmoji}\uDE42`, "hi 🙂"],
+        ["oh hi \uFFFD", "oh hi \uFFFD"],
+      ],
+      (after, expected) => {
+        const doc = createDoc();
+        const written = backend(doc, { text: () => true });
+        written.write({ s: cutEmoji });
+
+        written.write({ s: after }, { s: cutEmoji });
+
+        expect(written.read()).toEqual({ s: expected });
+        if (exchange) {
+          const other = createDoc();
+          exchange(doc, other);
+          expect(backend(other).read()).toEqual({ s: expected });
+        }
+      },
+    );
+
+    scenario(
+      "gives the store U+FFFD for a lone surrogate it writes, as the backend holds",
+    ).run(() => {
+      const { next, expected, text } = loneSurrogates;
+      const a = peer(createDoc(), {}, { text });
+
+      a.store.setState(next);
+
+      expect(a.store.getState()).toEqual(expected);
+      expect(a.backend.read()).toEqual(expected);
+      a.engine.disconnect();
+    });
 
     /**
      * A peer whose engine passes `previous` to `write`, or drops it so that the backend diffs
