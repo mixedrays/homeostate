@@ -22,7 +22,6 @@ const valueAt = (state: Plain, path: string[]): unknown => {
   return value;
 };
 
-/** Why the engine stopped writing back `paths`, and what the store must do instead. */
 const loopMessage = (paths: string[][]): string =>
   `stopped writing back ${paths.map(pathId).join(", ")}: on ${LOOP_THRESHOLD} remote changes in a ` +
   "row, another peer changed what this store had changed there while a remote change was " +
@@ -56,7 +55,6 @@ export class WriteLoopError extends Error {
   }
 }
 
-/** The sync failure of a stopped write loop. */
 interface LoopFailure extends SyncFailure {
   readonly error: WriteLoopError;
 }
@@ -80,10 +78,6 @@ export const createLoopDetector = () => {
   /** The loops already reported, by their key lists, so each is reported once. */
   const reportedLoops = new Map<string, LoopFailure>();
 
-  /**
-   * Counts, per path the store changed, applies in a row where `remote` held a different value
-   * than the store held after the previous apply.
-   */
   const count = (remote: Plain, paths: string[][]): void => {
     const previous = lastApplied;
     if (previous === null) {
@@ -111,7 +105,6 @@ export const createLoopDetector = () => {
   };
 
   return {
-    /** Starts the counts again, as for a local change. */
     restart: (): void => {
       lastApplied = null;
       contradictions.clear();
