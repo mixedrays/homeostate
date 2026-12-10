@@ -81,6 +81,8 @@ const homeostateImpl = <T extends JsonObjectInput>(
   const { backend, connect = "auto", ...config } = options;
   return (set, get, api) => {
     const initialState = creator(set, get, api);
+    // Set by an inner `persist` as `creator` ran; an outer one is rejected below.
+    const persistApi = (api as { persist?: PersistApi }).persist;
     const engine = createSyncEngine({
       ...config,
       backend,
@@ -97,7 +99,6 @@ const homeostateImpl = <T extends JsonObjectInput>(
     };
     /** Connects, or waits until `persist` has hydrated the store, so the room wins over it. */
     const connectWhenHydrated = (): void => {
-      const persistApi = (api as { persist?: PersistApi }).persist;
       if (persistApi === undefined || persistApi.hasHydrated()) {
         cancelWaiting();
         engine.connect();
@@ -117,7 +118,6 @@ const homeostateImpl = <T extends JsonObjectInput>(
       },
     };
 
-    const persistApi = (api as { persist?: PersistApi }).persist;
     if (persistApi === undefined) {
       rejectOuterPersist(api, engine);
     } else {
