@@ -7,7 +7,6 @@ declare const console: {
   warn: (...data: unknown[]) => void;
 };
 
-/** Whether the app runs a production build, where development warnings stay silent. */
 const isProduction = (): boolean => {
   try {
     return process.env.NODE_ENV === "production";
@@ -17,12 +16,10 @@ const isProduction = (): boolean => {
   }
 };
 
-/** Logs `error` with `console.error` in every build, after `message` prefixed with `[homeostate]`. */
 export const logError = (message: string, error: unknown): void => {
   console.error(`[homeostate] ${message}`, error);
 };
 
-/** Logs `message`, prefixed with `[homeostate]`, with `console.warn` unless `isProduction()`. */
 export const warnInDevelopment = (message: string): void => {
   if (!isProduction()) console.warn(`[homeostate] ${message}`);
 };

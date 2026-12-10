@@ -7,7 +7,7 @@ import type {
   Unsubscribe,
 } from "./types.js";
 
-/** The statuses that hold no failure, shared so that equal fields mean the same object. */
+/** Shared, so that statuses with equal fields are the same object. */
 const DISCONNECTED: SyncStatus = Object.freeze({
   connected: false,
   failure: null,
@@ -23,7 +23,6 @@ const CONNECTED: SyncStatus = Object.freeze({
  */
 export const createStatusTracker = () => {
   let connected = false;
-  /** The last failure the engine has not recovered from. */
   let failure: SyncFailure | null = null;
   /** Whether the apply in progress stopped a write loop, which leaves `failure` standing. */
   let stoppedLoop = false;
@@ -34,7 +33,7 @@ export const createStatusTracker = () => {
   let untold: SyncFailure | null = null;
   /** What `get` returned last with a failure. */
   let failedStatus: SyncStatus | null = null;
-  /** What `subscribe` was given; kept across reconnects. */
+  /** Kept across reconnects. */
   const listeners = new Set<(event: SyncEvent) => void>();
 
   /** See `SyncEngine.getStatus`. */
@@ -86,7 +85,6 @@ export const createStatusTracker = () => {
 
     emit,
 
-    /** Keeps `error` as the failure, and sends `'error'`. */
     fail: (error: unknown, source: SyncErrorSource | undefined): void => {
       failure = { error, source };
       emit("error");

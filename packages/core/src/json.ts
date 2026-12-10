@@ -10,17 +10,15 @@ export const isAbsent = (value: unknown): boolean =>
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** Whether `value`'s prototype is `Object.prototype` or `null`, as an object literal's is. */
 export const isPlainObject = (value: object): boolean => {
   const prototype: unknown = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 };
 
 /**
- * `value` as `JSON.stringify` takes it at `key` of its container, before storing it: an object
- * with a `toJSON` method, such as a `Date`, gives its `toJSON(key)` result. Every other value is
- * returned as is. The result, a resolved value, is never resolved again, as `JSON.stringify`
- * does not call its `toJSON`; its entries are resolved as they are read.
+ * `value` as `JSON.stringify` takes it at `key` of its container: an object's `toJSON(key)`
+ * result, such as a `Date`'s, or `value` itself. The result, a resolved value, is never resolved
+ * again, as `JSON.stringify` does not call its `toJSON`; its entries are resolved as read.
  */
 export const resolveJson = (value: unknown, key: string | number): unknown =>
   typeof value === "object" &&
@@ -38,7 +36,7 @@ export const hasOwn = (object: object, key: string): boolean =>
 
 /**
  * Assigning this key replaces an object's prototype instead of adding a property, so a peer
- * could make properties such as `isAdmin` appear on other users' state. It is never diffed or synced.
+ * could make properties such as `isAdmin` appear on other users' state. Never diffed or synced.
  */
 export const PROTO_KEY = "__proto__";
 
@@ -266,11 +264,9 @@ export const resolvedToJsonValue = (value: unknown): unknown => {
 };
 
 /**
- * `value` with each lone surrogate in its strings and record keys replaced, as `toJsonValue`
- * replaces them, but only inside arrays and plain objects: anything else, such as a `Date` or a
- * class instance, is kept. What `previous` holds by identity, at the same key or, in an array,
- * where `wellFormedItems` finds it, is kept too, as it was replaced when it was written. Only the
- * containers on a path to a replacement are copied, so a well-formed value is returned as is.
+ * `value` with lone surrogates in strings and record keys replaced, as `toJsonValue` does, inside
+ * arrays and plain objects only. What `previous` holds by identity is skipped, as it was replaced
+ * when written. Only the containers on a path to a replacement are copied.
  */
 export const toWellFormedState = (
   value: unknown,
@@ -308,11 +304,9 @@ export const commonEnds = (
 };
 
 /**
- * `toWellFormedState` for an array. Like the diff, it skips the items both arrays hold by
- * identity at either end. Between them, it walks the arrays side by side, skipping each item that
- * is the next item of `previous` or the one after it, as after a removal or a move, so only items
- * that are new by identity are visited. A new item is compared with the item of `previous` it
- * replaces, unless it was inserted before it.
+ * `toWellFormedState` for an array. Between the ends both arrays share, skips each item that is
+ * the next item of `previous` or the one after it, as after a removal or a move; a new item is
+ * compared with the item of `previous` it replaces, unless it was inserted before it.
  */
 const wellFormedItems = (value: unknown[], previous: unknown[]): unknown[] => {
   const [start, end] = commonEnds(

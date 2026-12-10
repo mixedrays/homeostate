@@ -107,7 +107,6 @@ const withoutKeys = (state: Plain, keys: string[]): Plain => {
   return rest;
 };
 
-/** Returns `value` if it is a non-array object, and throws a `TypeError` naming `contract` otherwise. */
 const expectRecord = (
   value: unknown,
   contract: string,
@@ -119,7 +118,6 @@ const expectRecord = (
   );
 };
 
-/** Returns `value` if it can be a store's state, and throws a `TypeError` otherwise. */
 const expectState = <S>(value: S): S => {
   if (value instanceof Promise)
     throw new TypeError(
@@ -132,7 +130,6 @@ const expectState = <S>(value: S): S => {
   return expectRecord(value, "StoreAdapter.getState()", "an object") as S;
 };
 
-/** Warned once per engine, when it first replaces a lone surrogate in the store's state. */
 const LONE_SURROGATE_MESSAGE =
   "replaced lone surrogates in synced strings or keys with U+FFFD, in the store as in the " +
   "backend, as every CRDT library stores them. A lone surrogate is half of a character such as " +
@@ -145,8 +142,9 @@ declare const queueMicrotask: (callback: () => void) => void;
 /**
  * Returns the test the sync engine applies to each top-level entry, in both directions, to tell
  * whether it is synced: never `__proto__`, a function or `undefined`, which JSON leaves out, then
- * `keys` and `omit` by name, then `filter`. Pass the engine's config to tell which keys of a store or a backend that engine
- * syncs, including keys only the backend holds, such as keys an older or newer peer writes.
+ * `keys` and `omit` by name, then `filter`. Pass the engine's config to tell which keys of a store
+ * or a backend that engine syncs, including keys only the backend holds, such as keys an older or
+ * newer peer writes.
  *
  * @example
  * ```typescript
@@ -210,7 +208,6 @@ export function createSyncEngine<S extends JsonObjectInput>(
   let lastRevision: unknown;
   /** Counts backend reads after remote changes, so a write can tell that one ran during it. */
   let remoteReads = 0;
-  /** Whether a remote change waits for the scheduled flush. */
   let applyPending = false;
   /** The flush handed to `schedule` and not run yet; any earlier flush does nothing when called. */
   let scheduledFlush: (() => void) | null = null;
@@ -227,10 +224,8 @@ export function createSyncEngine<S extends JsonObjectInput>(
   let queuedWrite: (() => void) | null = null;
   /** The side whose call threw the error now on its way out of the engine; see `call`. */
   let thrownBy: SyncErrorSource | undefined;
-  /** Whether `LONE_SURROGATE_MESSAGE` was warned. */
   let warnedSurrogates = false;
 
-  /** Runs `run`, a call into the store adapter or the backend, recording `source` if it throws. */
   const call = <T>(source: SyncErrorSource, run: () => T): T => {
     try {
       return run();
@@ -284,14 +279,12 @@ export function createSyncEngine<S extends JsonObjectInput>(
       expectRecord(backend.read(), "CrdtBackend.read()", "a plain object"),
     );
 
-  /** The backend's revision; `undefined` while the backend cannot tell. */
   const readRevision = (): unknown => call("backend", () => backend.revision());
 
   /** Whether the backend's revision shows that it still holds `lastSynced`. */
   const isUnchanged = (revision: unknown): boolean =>
     revision !== undefined && revision === lastRevision;
 
-  /** Records `state` as what the backend holds, at `revision`. */
   const recordSynced = (state: Plain, revision: unknown): void => {
     lastRevision = revision;
     lastSynced = state;
@@ -338,10 +331,9 @@ export function createSyncEngine<S extends JsonObjectInput>(
   };
 
   /**
-   * The synced part of `state`, the store's state, with its lone surrogates replaced by U+FFFD as
-   * every backend stores them; `held` holds objects already replaced. If any is replaced, the
-   * store takes the replaced state too, as the engine never hears of its own writes and would
-   * leave the store holding what no peer holds.
+   * The synced part of `state`, the store's state, with lone surrogates replaced as every backend
+   * stores them; `held` holds objects already replaced. The store takes any replacement too: the
+   * engine never hears its own writes, so the store would keep what no peer holds.
    */
   const readWellFormed = (state: S, held: Plain | undefined): Plain => {
     const synced = filterState(state);
@@ -359,9 +351,8 @@ export function createSyncEngine<S extends JsonObjectInput>(
 
   /**
    * Writes `synced`, the store's synced state, over what the backend holds and deletes the
-   * `removed` keys, which the store removed. Every other key the backend holds stays as it is;
-   * see `SyncEngineConfig`. Passes what the backend holds as `previous`, or nothing when `stale`,
-   * so that the backend diffs against its document.
+   * `removed` keys; every other key stays as it is. With `stale`, passes no `previous`, so that
+   * the backend diffs against its document.
    */
   const writeSynced = (
     synced: Plain,
@@ -507,8 +498,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
 
   /**
    * Writes `applied`, the store's synced state after an apply that merged a local change into
-   * it, and deletes each of the `held` keys it lacks, which the store removed. It is a local
-   * change, so the loop counts start again, as for any local change.
+   * it, and deletes each of the `held` keys it lacks, which the store removed.
    */
   const writeLocalChange = (applied: Plain, held: Iterable<string>): void => {
     loops.restart();
@@ -549,7 +539,6 @@ export function createSyncEngine<S extends JsonObjectInput>(
     status.emit("remote");
   };
 
-  /** Runs the apply deferred by `schedule`, if one is pending, and returns whether it ran. */
   const runPendingApply = (): boolean => {
     if (!applyPending) return false;
     applyPending = false;
@@ -657,7 +646,6 @@ export function createSyncEngine<S extends JsonObjectInput>(
     storeUnsubscribe = null;
   };
 
-  /** Leaves the connected state: nothing heard, and `'disconnect'` sent. */
   const stopSyncing = (): void => {
     queuedWrite = null;
     unsubscribeAll();

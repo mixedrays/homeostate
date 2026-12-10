@@ -27,7 +27,6 @@ type Fate = "kept" | "replaced" | "edited" | "deleted";
 
 /** Where an edit script took each item of a sequence, an array or the UTF-16 units of a text. */
 interface Alignment {
-  /** What the script did to each item. */
   fates: Fate[];
   /** The index each item that was not deleted has in the edited sequence. */
   at: number[];
@@ -133,13 +132,11 @@ const primitiveEntries = (item: unknown, index: number): string[] => {
 
 /** The primitive entries of an array's records, by index, and which record holds each entry. */
 interface EntryIndex {
-  /** Each item's primitive entries, as `primitiveEntries` names them. */
   entries: string[][];
   /** For each entry, the index of the one record that holds it, or `-1` where several do. */
   owners: Map<string, number>;
 }
 
-/** Indexes the primitive entries of the records in `items`; see `EntryIndex`. */
 const indexEntries = (items: readonly unknown[]): EntryIndex => {
   const entries: string[][] = [];
   const owners = new Map<string, number>();
@@ -201,7 +198,6 @@ const pairedFate = (
     : "replaced";
 };
 
-/** The primitive entries of `base` and of `side`, and which record of each holds them. */
 interface Owners {
   base: EntryIndex;
   side: EntryIndex;

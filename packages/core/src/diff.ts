@@ -98,7 +98,6 @@ const textChanges = (
     ? getStringChanges(toWellFormed(a), toWellFormed(b))
     : getStringChanges(a, b);
 
-/** Items `start` to `end` of `array`, each resolved with `jsonItem`. */
 const jsonItems = (array: unknown[], start: number, end: number): unknown[] =>
   Array.from({ length: end - start }, (_, i) =>
     jsonItem(array[start + i], start + i),
@@ -298,7 +297,6 @@ const getArrayChanges = (
   return changes;
 };
 
-/** The entry of `record` at `property` as the diff compares it: resolved with `json`. */
 const entryOf = (
   record: Record<string, unknown>,
   property: string,

@@ -120,7 +120,6 @@ const walkEdit = (
   );
 };
 
-/** Applies a record's script `changes` to `record`, whose next value is `next`. */
 const walkRecord = (
   record: object,
   changes: RecordChange[],
@@ -139,7 +138,6 @@ const walkRecord = (
   }
 };
 
-/** Applies a list's script `changes` to `list`, whose next value is `next`. */
 const walkList = (
   list: object,
   changes: ListChange[],

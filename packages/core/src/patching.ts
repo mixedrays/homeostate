@@ -25,11 +25,9 @@ const toPlain = (value: unknown): unknown => {
   return copy ?? value;
 };
 
-/** A copy of an array or object of its own entries; an object's copy is a plain object. */
 const copyOf = (value: object): Record<string, unknown> =>
   (Array.isArray(value) ? [...value] : { ...value }) as Record<string, unknown>;
 
-/** The value the edit step `change` leaves at its key, given the value there now. */
 const applyEdit = (current: unknown, change: EditStep): unknown => {
   // The diff found a container of `change.kind` at its key; without a text policy, never a text.
   if (change.kind === "list")
