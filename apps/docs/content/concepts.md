@@ -54,14 +54,9 @@ store keeps as it is writes nothing back, and neither does one it ignores: when 
 returns the same object as before `setState`, the backend keeps the remote state.
 
 What the store changes while a remote change is applied must not change again when the same
-state is applied a second time, and every peer must agree on it. A store that breaks this, such
-as one that stamps the time on every `setState`, or two app versions that normalise a key in
-contradicting ways, would make the peers re-write each other's changes forever. The engine
-stops such a loop after a few round trips: it stops writing back the paths the store keeps
-changing against other peers' values, still writes the rest, and reports a `WriteLoopError`. A
-concurrent write that wins over a write back is written over again and not reported.
-[Write loops](../../../packages/core/docs/sync-engine.md#write-loops) says what counts and what
-starts the count again.
+state is applied a second time, and every peer must agree on it. Otherwise peers re-write each
+other's changes until the engine stops writing those paths back and reports a `WriteLoopError`;
+see [Write loops](../../../packages/core/docs/sync-engine.md#write-loops).
 
 Synced state must be plain JSON: objects, arrays, strings, numbers, booleans and `null`.
 A top-level function, such as an action, stays local. Every other value is diffed and synced as
@@ -111,19 +106,16 @@ interface CrdtBackend {
 ```
 
 - `read` returns a plain JSON snapshot, an object that does not alias the backend's internals.
-- `write` makes the backend equal to `next` in one atomic transaction. `next` is any object
-  but an array, another iterable or a promise, including state typed with an `interface`. The engine passes
-  the whole document, with the keys it does not sync as the backend holds them. It also passes
-  `previous`, what the backend holds as far as it knows. The supplied backends are built with
-  core's `createCrdtBackend`, which diffs the two with `applyChanges`, so a write becomes small
-  edits instead of replacing the document.
+- `write` makes the backend equal to `next`, the whole document, in one atomic transaction. The
+  engine also passes `previous`, what the backend holds as far as it knows, so the supplied
+  backends write small edits instead of replacing the document.
 - `revision` tells the engine whether the document may have changed since it last synced,
   even before `subscribe` reports the change. If it has, the engine applies that change to the
-  store before writing a local one, merged with the local change. While the backend
-  cannot tell, `revision` returns `undefined`, and the engine reads the backend before the local
-  change.
+  store before writing a local one, merged with the local change.
 - `subscribe` reports changes that did not come through the backend's own `write`: imports
   from peers and local edits made directly on the document.
+
+[CrdtBackend](../../../packages/core/docs/sync-engine.md#crdtbackend) has the full contract.
 
 [`createMemoryBackend()`](../../../packages/core/docs/testing.md#creatememorybackend) from
 `@homeostate/core/testing` is a plain JSON backend without replication, meant for tests.
@@ -300,7 +292,6 @@ createSyncEngine({
 ```
 
 Until the flush, the store does not show the pending changes. A local change made in the
-meantime applies them first, merged with the local change, so neither is lost: records merge
-key by key, arrays item by item and the backend's text by UTF-16 unit, and where both sides
-changed the same value, the local value wins. See [Coalescing remote changes](../../../packages/core/docs/sync-engine.md#coalescing-remote-changes)
-for the merge rules and when it happens.
+meantime applies them first, merged with the local change;
+[Coalescing remote changes](../../../packages/core/docs/sync-engine.md#coalescing-remote-changes)
+gives the merge rules and when it happens.
