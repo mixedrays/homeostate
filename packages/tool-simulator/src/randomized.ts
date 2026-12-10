@@ -90,8 +90,6 @@ export async function runRandomized<S extends object>(
       await network.advance(random.int(stepInterval + 1));
     }
 
-    // Stores may write in answer to the documents a heal exchanges, and those updates can be
-    // dropped too: heal again until a round drops nothing, as a provider that resyncs would.
     let dropping = true;
     for (let round = 0; dropping && round < HEAL_ROUNDS; round++) {
       const dropped = network.stats().dropped;

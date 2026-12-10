@@ -50,7 +50,6 @@ export const createHold = (
   changesAtGap: () => number | undefined,
 ) => {
   let tracked = 0;
-  /** The map's content as the backend last read or wrote it; `undefined` before the first. */
   let known: Held | undefined;
 
   const remember = (value: JsonObjectInput): void => {
@@ -58,7 +57,6 @@ export const createHold = (
     known = { value, revision: count, from: count };
   };
 
-  /** Whether a gap is open and `known` is what the map held when it opened. */
   const knownAtGap = (): boolean =>
     known !== undefined && hasGap(doc) && known.from === changesAtGap();
 

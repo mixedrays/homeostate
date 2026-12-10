@@ -59,7 +59,6 @@ const assertPresent = (map: Y.Map<unknown>): void => {
     );
 };
 
-/** A synced map's changes. */
 interface Changes {
   /**
    * How many transactions changed the map or a type inside it, counted when their observers are

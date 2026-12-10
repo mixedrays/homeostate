@@ -213,7 +213,6 @@ type Plain = Record<string, unknown>;
 const hasOwn = (object: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(object, key);
 
-/** The entries of `state` that `keep` keeps. */
 const only = (
   state: Plain,
   keep: (key: string, value: unknown) => boolean,

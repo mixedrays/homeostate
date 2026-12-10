@@ -32,9 +32,6 @@ class TanStackStoreAdapter<
  * Creates a TanStack Store adapter that bridges a `Store` with the sync engine.
  * Stores created with or without an actions factory are both accepted.
  *
- * @param store - The TanStack `Store` instance
- * @returns StoreAdapter instance for the store
- *
  * @example
  * ```typescript
  * import { Store } from '@tanstack/store';

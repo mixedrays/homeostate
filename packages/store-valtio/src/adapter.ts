@@ -43,7 +43,6 @@ class ValtioAdapter<S extends JsonObjectInput> implements StoreAdapter<S> {
  * `StoreAdapter.batchWrites`. `disconnect()` writes a mutation still waiting.
  *
  * @param state - The Valtio proxy object
- * @returns StoreAdapter instance for the proxy
  *
  * @example
  * ```typescript
