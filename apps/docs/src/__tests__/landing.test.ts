@@ -28,17 +28,17 @@ describe("landing page quick start", () => {
     const own = fence(QUICKSTART, "ts")
       .split("\n")
       .filter((line) => line !== "" && !counter.has(line));
-    // A one-line provider and store-zustand's README way of connecting, instead of `synced`.
+    // A one-line provider and store-zustand's documented way of connecting, instead of `synced`.
     expect(own).toEqual([
       "const doc = new Y.Doc();",
       'const provider = new WebsocketProvider("ws://localhost:1234", "counter", doc);',
       'provider.once("sync", () => useCounter.homeostate.connect());',
     ]);
-    const readme = readFileSync(
-      path.join(packagesDir, "store-zustand/README.md"),
+    const docs = readFileSync(
+      path.join(packagesDir, "store-zustand/docs/introduction.md"),
       "utf8",
     );
-    expect(readme).toContain(own[2]);
+    expect(docs).toContain(own[2]);
   });
 });
 
