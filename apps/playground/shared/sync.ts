@@ -110,9 +110,8 @@ type StatusProvider = Pick<
 >;
 
 /**
- * y-websocket resets `wsconnecting` only after emitting `connection-close`, and counts the
- * failed attempt after it too. Once an attempt has failed, the status stays "unreachable" until
- * a connection opens, instead of flipping to "connecting" on every retry.
+ * Once an attempt has failed, the status stays "unreachable" until a connection opens, instead of
+ * flipping to "connecting" on every retry.
  */
 export function readSyncStatus(provider: StatusProvider): SyncStatus {
   if (!provider.shouldConnect) return "offline";
@@ -123,7 +122,8 @@ export function readSyncStatus(provider: StatusProvider): SyncStatus {
 
 /**
  * Reports the provider's status now and on every change, returning an unsubscribe function.
- * Close and error events are read again in a microtask, after y-websocket has updated its flags.
+ * Close and error events are read again in a microtask: y-websocket emits them before resetting
+ * `wsconnecting` and counting the failed attempt.
  */
 export function watchSyncStatus(
   provider: WebsocketProvider,
