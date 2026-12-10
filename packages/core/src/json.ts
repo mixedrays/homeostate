@@ -289,6 +289,25 @@ export const toWellFormedState = (
 };
 
 /**
+ * The length of the common prefix of two sequences, and of the common suffix of what remains,
+ * comparing item `i` of one with item `j` of the other. Edits are usually local, so only the
+ * part between them needs an edit script.
+ */
+export const commonEnds = (
+  aLength: number,
+  bLength: number,
+  equal: (i: number, j: number) => boolean,
+): [number, number] => {
+  const max = Math.min(aLength, bLength);
+  let start = 0;
+  while (start < max && equal(start, start)) start++;
+  let end = 0;
+  while (end < max - start && equal(aLength - 1 - end, bLength - 1 - end))
+    end++;
+  return [start, end];
+};
+
+/**
  * `toWellFormedState` for an array. Like the diff, it skips the items both arrays hold by
  * identity at either end. Between them, it walks the arrays side by side, skipping each item that
  * is the next item of `previous` or the one after it, as after a removal or a move, so only items
@@ -296,15 +315,11 @@ export const toWellFormedState = (
  * replaces, unless it was inserted before it.
  */
 const wellFormedItems = (value: unknown[], previous: unknown[]): unknown[] => {
-  const max = Math.min(value.length, previous.length);
-  let start = 0;
-  while (start < max && value[start] === previous[start]) start++;
-  let end = 0;
-  while (
-    end < max - start &&
-    value[value.length - 1 - end] === previous[previous.length - 1 - end]
-  )
-    end++;
+  const [start, end] = commonEnds(
+    value.length,
+    previous.length,
+    (i, j) => value[i] === previous[j],
+  );
   const stop = value.length - end;
   const previousStop = previous.length - end;
   let copy: unknown[] | undefined;

@@ -5,6 +5,7 @@ import {
   type TextChange,
 } from "./change.js";
 import {
+  commonEnds,
   deepEqual,
   hasOwn,
   isAbsent,
@@ -145,25 +146,6 @@ export function getChanges(
     `getChanges needs two strings, two arrays or two records, got ${kindOf(a)} and ${kindOf(b)}`,
   );
 }
-
-/**
- * The length of the common prefix of two sequences, and of the common suffix of what remains,
- * comparing item `i` of one with item `j` of the other. Edits are usually local, so only the
- * part between them needs an edit script.
- */
-const commonEnds = (
-  aLength: number,
-  bLength: number,
-  equal: (i: number, j: number) => boolean,
-): [number, number] => {
-  const max = Math.min(aLength, bLength);
-  let start = 0;
-  while (start < max && equal(start, start)) start++;
-  let end = 0;
-  while (end < max - start && equal(aLength - 1 - end, bLength - 1 - end))
-    end++;
-  return [start, end];
-};
 
 const isHighSurrogate = (code: number): boolean =>
   code >= 0xd800 && code <= 0xdbff;
