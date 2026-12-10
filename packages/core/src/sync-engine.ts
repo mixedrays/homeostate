@@ -19,6 +19,7 @@ import {
   kindOf,
   PROTO_KEY,
   resolvedJsonEqual,
+  toWellFormedState,
 } from "./json.js";
 
 /** A store's or backend's state, or a slice; not `JsonObject`, as a store may hold functions. */
@@ -129,6 +130,13 @@ const expectRecord = (
     `${contract} must return ${expected}, got ${kindOf(value)}`,
   );
 };
+
+/** Warned once per engine, when it first replaces a lone surrogate in the store's state. */
+const LONE_SURROGATE_MESSAGE =
+  "replaced lone surrogates in synced strings or keys with U+FFFD, in the store as in the " +
+  "backend, as every CRDT library stores them. A lone surrogate is half of a character such as " +
+  "an emoji, as cutting a string by UTF-16 length with `slice` or `substring` leaves it; cut by " +
+  "code point instead, such as with `Array.from(text).slice(0, n).join('')`.";
 
 /** The statuses that hold no failure, shared so that equal fields mean the same object. */
 const DISCONNECTED: SyncStatus = Object.freeze({
@@ -280,6 +288,8 @@ export function createSyncEngine<S extends object>(
   const reportedLoops = new Map<string, SyncFailure>();
   /** The side whose call threw the error now on its way out of the engine; see `call`. */
   let thrownBy: SyncErrorSource | undefined;
+  /** Whether `LONE_SURROGATE_MESSAGE` was warned. */
+  let warnedSurrogates = false;
   /** What `subscribe` was given; kept across reconnects. */
   const listeners = new Set<(event: SyncEvent) => void>();
 
@@ -443,6 +453,39 @@ export function createSyncEngine<S extends object>(
   };
 
   /**
+   * `toWellFormedState` of `synced`, given the objects of `held` that it skips, warning in
+   * development the first time it replaces anything.
+   */
+  const wellFormed = (synced: Plain, held: Plain | undefined): Plain => {
+    const repaired = toWellFormedState(synced, held) as Plain;
+    if (repaired !== synced && !warnedSurrogates) {
+      warnedSurrogates = true;
+      warnInDevelopment(LONE_SURROGATE_MESSAGE);
+    }
+    return repaired;
+  };
+
+  /**
+   * The synced part of `state`, the store's state, with its lone surrogates replaced by U+FFFD as
+   * every backend stores them; `held` holds objects already replaced. If any is replaced, the
+   * store takes the replaced state too, as the engine never hears of its own writes and would
+   * leave the store holding what no peer holds.
+   */
+  const readWellFormed = (state: S, held: Plain | undefined): Plain => {
+    const synced = filterState(state);
+    const repaired = wellFormed(synced, held);
+    if (repaired === synced) return synced;
+    applyingRemote = true;
+    try {
+      const { next } = mergeStates(state, synced, repaired);
+      call("store", () => adapter.setState(next));
+    } finally {
+      applyingRemote = false;
+    }
+    return repaired;
+  };
+
+  /**
    * Writes `synced`, the store's synced state, over what the backend holds and deletes the
    * `removed` keys, which the store removed. Every other key the backend holds stays as it is;
    * see `SyncEngineConfig`. Passes what the backend holds as `previous`, or nothing when `stale`,
@@ -480,7 +523,7 @@ export function createSyncEngine<S extends object>(
     remote: Plain,
   ): Plain => {
     const seen = readRemote(base, current);
-    const local = { ...synced };
+    const local = { ...wellFormed(synced, base) };
     for (const key of Object.keys(seen))
       if (!hasOwn(synced, key) && !heldKeys.has(key)) local[key] = seen[key];
     return mergeConcurrent(seen, local, remote, {
@@ -550,7 +593,7 @@ export function createSyncEngine<S extends object>(
       recordHeldKeys(synced);
       return;
     }
-    const applied = filterState(after);
+    const applied = readWellFormed(after, patched);
     if (local) {
       writeLocalChange(applied, [...keysBefore, ...Object.keys(synced)]);
       return;
@@ -751,7 +794,7 @@ export function createSyncEngine<S extends object>(
     // merged local change, and keeps an ignoring store's stale state out of the backend.
     if (applyUnseenRemote()) return;
     restartLoopCounts();
-    const synced = filterState(readStore());
+    const synced = readWellFormed(readStore(), lastSynced);
     const removed = [...heldKeys].filter((key) => !hasOwn(synced, key));
     // A change to local keys only leaves every synced value the object the backend holds, and
     // writing it would only make the backend diff the two. A container changed in place looks
@@ -816,9 +859,11 @@ export function createSyncEngine<S extends object>(
     const missing = Object.keys(local).filter((key) => !remoteKeys.has(key));
 
     if (seed && missing.length > 0) {
-      // Keys this peer does not sync stay as the backend holds them.
-      const seeded: Plain = { ...held };
-      for (const key of missing) seeded[key] = local[key];
+      const written: Plain = {};
+      for (const key of missing) written[key] = local[key];
+      // Keys this peer does not sync stay as the backend holds them. The store takes the seeded
+      // keys' replaced lone surrogates from the apply below.
+      const seeded: Plain = { ...held, ...wellFormed(written, undefined) };
       // Only the store has been read since, so the backend still holds `held`.
       call("backend", () => backend.write(seeded, held));
       held = seeded;

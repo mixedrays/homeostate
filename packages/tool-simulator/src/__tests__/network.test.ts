@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { createStore } from "zustand/vanilla";
-import type { PersistableDoc, StoreAdapter } from "@homeostate/core";
+import type {
+  PersistableDoc,
+  StoreAdapter,
+  TextPolicy,
+} from "@homeostate/core";
 import { createMemoryBackend } from "@homeostate/core/testing";
 import { createYjsBackend, createYjsPersistable } from "@homeostate/crdt-yjs";
 import { createZustandAdapter } from "@homeostate/store-zustand";
@@ -311,6 +315,97 @@ describe.each(backends)("%s peers", (_name, docs) => {
       });
       expect(errors).toEqual([]);
       expect(network.differences()).toEqual([]);
+    });
+  });
+
+  describe("strings with a lone surrogate", () => {
+    // An emoji cut in half, as `slice` by UTF-16 length leaves it.
+    const cut = "hi 🙂🙂".slice(0, 4);
+    const replaced = "hi �";
+
+    const isWellFormed = (value: string): boolean =>
+      (value as unknown as { isWellFormed: () => boolean }).isWellFormed();
+
+    /** Every string and record key in `value`, at any depth. */
+    const stringsIn = (value: unknown): string[] =>
+      typeof value === "string"
+        ? [value]
+        : value !== null && typeof value === "object"
+          ? Object.entries(value).flatMap(([key, item]) => [
+              ...(Array.isArray(value) ? [] : [key]),
+              ...stringsIn(item),
+            ])
+          : [];
+
+    const createPeers = async (text?: TextPolicy) => {
+      network = createNetwork({ seed: 4 });
+      const errors: unknown[] = [];
+      const stores = [0, 1].map((index) => {
+        const store = createStore<Record<string, unknown>>(() => ({}));
+        network!.addPeer({
+          adapter: createZustandAdapter(store),
+          ...docs(index, text),
+          config: { onError: (error) => errors.push(error) },
+        });
+        return store;
+      });
+      await network.settle();
+      return { network, stores, errors };
+    };
+
+    it.each([
+      ["no text", undefined],
+      ["text everywhere", () => true],
+    ] as [string, TextPolicy | undefined][])(
+      "sync it as U+FFFD to every store and document, with %s",
+      async (_, text) => {
+        const { network, stores, errors } = await createPeers(text);
+
+        stores[0].setState({ name: cut, m: { [cut]: 1 }, list: [cut] });
+        await network.settle();
+
+        network.expectConverged();
+        const expected = {
+          name: replaced,
+          m: { [replaced]: 1 },
+          list: [replaced],
+        };
+        for (const peer of network.peers) {
+          expect(peer.syncedState()).toEqual(expected);
+          expect(peer.backend.read()).toEqual(expected);
+          for (const string of [
+            ...stringsIn(peer.syncedState()),
+            ...stringsIn(peer.backend.read()),
+          ])
+            expect(isWellFormed(string)).toBe(true);
+          expect(peer.engine.getStatus().failure).toBeNull();
+        }
+        expect(stores[0].getState().name).toBe(replaced);
+        expect(errors).toEqual([]);
+      },
+    );
+
+    it("sync a supplementary character unchanged", async () => {
+      const { network, stores } = await createPeers();
+
+      stores[0].setState({ name: "hi 🙂", m: { "🙂": 1 } });
+      await network.settle();
+
+      network.expectConverged();
+      expect(stores[1].getState()).toEqual({ name: "hi 🙂", m: { "🙂": 1 } });
+    });
+
+    it("keep both peers' edits to a text that held it", async () => {
+      const { network, stores } = await createPeers(() => true);
+      stores[0].setState({ name: cut });
+      await network.settle();
+
+      stores[0].setState((state) => ({ name: `${state.name as string}!` }));
+      stores[1].setState((state) => ({ name: `oh ${state.name as string}` }));
+      await network.settle();
+
+      network.expectConverged();
+      expect(stores[0].getState().name).toBe(`oh ${replaced}!`);
     });
   });
 });

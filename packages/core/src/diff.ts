@@ -16,6 +16,8 @@ import {
   resolvedToJsonValue,
   resolveJson,
   toJsonPrimitive,
+  toWellFormed,
+  wellFormedKeys,
 } from "./json.js";
 import type { JsonObject, JsonObjectInput } from "./types.js";
 
@@ -65,7 +67,7 @@ const nestedChanges = (
   const at = [...path, key];
   if (typeof a === "string" && typeof b === "string")
     return options.text?.(at) === true
-      ? { kind: "text", changes: getStringChanges(a, b) }
+      ? { kind: "text", changes: textChanges(a, b, options) }
       : null;
   if (Array.isArray(a) && Array.isArray(b))
     return { kind: "list", changes: getArrayChanges(a, b, at, options) };
@@ -81,6 +83,19 @@ const isSame = (a: unknown, b: unknown): boolean =>
 /** A value a change carries: with `options.json`, a resolved value as JSON would store it. */
 const written = (value: unknown, options: DiffOptions): unknown =>
   options.json ? resolvedToJsonValue(value) : value;
+
+/**
+ * The edit script of text `a` to `b`; with `options.json`, of both with their lone surrogates
+ * replaced, as the document holds them. A replaced unit is still one unit, so offsets hold.
+ */
+const textChanges = (
+  a: string,
+  b: string,
+  options: DiffOptions,
+): TextChange[] =>
+  options.json
+    ? getStringChanges(toWellFormed(a), toWellFormed(b))
+    : getStringChanges(a, b);
 
 /** Items `start` to `end` of `array`, each resolved with `jsonItem`. */
 const jsonItems = (array: unknown[], start: number, end: number): unknown[] =>
@@ -122,7 +137,7 @@ export function getChanges(
   options: DiffOptions = {},
 ): RecordChange[] | ListChange[] | TextChange[] {
   if (typeof a === "string" && typeof b === "string")
-    return getStringChanges(a, b);
+    return textChanges(a, b, options);
   if (Array.isArray(a) && Array.isArray(b))
     return getArrayChanges(a, b, [], options);
   if (isRecord(a) && isRecord(b)) return getRecordChanges(a, b, [], options);
@@ -318,6 +333,10 @@ const getRecordChanges = (
   if (a === b) return [];
   const changes: RecordChange[] = [];
   const json = options.json === true;
+  if (json) {
+    a = wellFormedKeys(a);
+    b = wellFormedKeys(b);
+  }
 
   // An entry both hold by identity is unchanged, so it is skipped before any `toJSON` call.
   for (const property of Object.keys(a)) {

@@ -6,7 +6,13 @@ import {
   type RecordChange,
 } from "./change.js";
 import { getChanges, type DiffOptions } from "./diff.js";
-import { isRecord, kindOf, resolvedToJsonValue, resolveJson } from "./json.js";
+import {
+  isRecord,
+  kindOf,
+  resolvedToJsonValue,
+  resolveJson,
+  wellFormedKeys,
+} from "./json.js";
 
 /**
  * How one store or document writes into its containers. `applyChanges` decides *what* to write;
@@ -123,9 +129,11 @@ const walkRecord = (
   ops: ApplyOps,
   options: DiffOptions,
 ): void => {
+  // Keyed as the diff keyed its changes.
+  const source = options.json && isRecord(next) ? wellFormedKeys(next) : next;
   for (const change of changes) {
     if (change.type === "edit")
-      walkEdit(record, change, next, path, ops, options);
+      walkEdit(record, change, source, path, ops, options);
     else if (change.type === "delete") ops.remove(record, change.key, path);
     else ops.set(record, change.key, change.value, path);
   }
