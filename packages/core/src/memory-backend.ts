@@ -17,7 +17,7 @@ const clone = (value: JsonObjectInput): JsonObject =>
   JSON.parse(JSON.stringify(value));
 
 /** `value` as a CRDT library stores it, with lone surrogates replaced; see `toJsonValue`. */
-const store = (value: JsonObjectInput): JsonObject => {
+const toStored = (value: JsonObjectInput): JsonObject => {
   const json = JSON.stringify(value);
   const copy = JSON.parse(json) as JsonObject;
   // `JSON.stringify` escapes only lone surrogates as `\ud...`, in lowercase.
@@ -32,7 +32,7 @@ const store = (value: JsonObjectInput): JsonObject => {
 export const createMemoryBackend = (
   initial: JsonObjectInput = {},
 ): MemoryBackend => {
-  let state = store(initial);
+  let state = toStored(initial);
   let revision = 0;
   const listeners = new Set<() => void>();
 
@@ -40,7 +40,7 @@ export const createMemoryBackend = (
     read: () => clone(state),
 
     write: (next) => {
-      state = store(next);
+      state = toStored(next);
       revision++;
     },
 
@@ -54,7 +54,7 @@ export const createMemoryBackend = (
     },
 
     receive: (next) => {
-      state = store(next);
+      state = toStored(next);
       revision++;
       listeners.forEach((listener) => listener());
     },
