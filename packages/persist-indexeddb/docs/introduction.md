@@ -38,10 +38,9 @@ createSyncEngine({
 }).connect();
 ```
 
-Connect the engine after `whenLoaded`, so it adopts the restored state instead of seeding the
-store's defaults over it. Its result tells whether a stored document was found and restored in
-full; see [checking what was restored](/docs/persistence#checking-what-was-restored). See the
-[persistence guide](/docs/persistence) for the whole flow.
+Connect the engine after `whenLoaded` and check
+[what was restored](/docs/persistence#checking-what-was-restored); the
+[persistence guide](/docs/persistence) says why and has the whole flow.
 
 ## Options
 
