@@ -25,7 +25,7 @@ export type AutomergeDocSource<T = Record<string, unknown>> = Pick<
   "doc" | "change" | "subscribe"
 >;
 
-const sameHeads = (a: A.Heads, b: A.Heads): boolean =>
+export const sameHeads = (a: A.Heads, b: A.Heads): boolean =>
   a.length === b.length && a.every((hash, i) => hash === b[i]);
 
 export const createAutomergeHandle = <T = Record<string, unknown>>(
