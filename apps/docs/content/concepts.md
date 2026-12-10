@@ -268,10 +268,7 @@ synced keys the store removed, and a key removed from the backend is removed fro
 Every other key the backend holds stays as it is.
 
 A local change is written synchronously, as the store notifies, except for an adapter that sets
-`batchWrites`, such as Valtio's, whose store notifies once per property set: one `splice`
-notifies once per item it shifts. The engine then writes the changes of one task once, a
-microtask later, and merges a remote change that arrives meanwhile with the waiting local change.
-`disconnect()` writes a waiting change first. See
+`batchWrites`, such as Valtio's, whose changes are written once per microtask; see
 [Batched writes](../../../packages/core/docs/sync-engine.md#batched-writes).
 
 A provider delivers the room's state some time after it starts, so a new document may still be
