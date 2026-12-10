@@ -2,6 +2,7 @@ import { addDisposer, isAlive } from "mobx-state-tree";
 import {
   createSyncEngine,
   type JsonObject,
+  type JsonObjectInput,
   type SetupOptions,
   type SyncEngine,
 } from "@homeostate/core";
@@ -20,7 +21,7 @@ const DESTROYED_MESSAGE =
  * the engine's config, whose `filter`, `keys` and `omit` are typed by `S`, and the adapter's
  * `onInvalidSnapshot`.
  */
-export type SyncStateTreeOptions<S extends object = JsonObject> =
+export type SyncStateTreeOptions<S extends JsonObjectInput = JsonObject> =
   SetupOptions<S> & MobxStateTreeAdapterOptions;
 
 /**
@@ -77,14 +78,17 @@ export type SyncStateTreeOptions<S extends object = JsonObject> =
  * counter.increment();
  * ```
  */
-export function syncStateTree<S extends object>(
+export function syncStateTree<S extends JsonObjectInput>(
   // `null` and `undefined`: a node in a `types.maybe` prop is typed by the prop's snapshot.
   node: SnapshotNode<S | null | undefined>,
   options: SyncStateTreeOptions<S>,
 ): SyncEngine {
   const { backend, connect = "auto", onInvalidSnapshot, ...config } = options;
   let alive = isAlive(node);
-  const adapter = createMobxStateTreeAdapter<S>(node, { onInvalidSnapshot });
+  // The node itself is never null; only its prop's type is.
+  const adapter = createMobxStateTreeAdapter(node as SnapshotNode<S>, {
+    onInvalidSnapshot,
+  });
   const engine = createSyncEngine({
     ...config,
     backend,

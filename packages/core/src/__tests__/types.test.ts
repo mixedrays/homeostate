@@ -63,6 +63,15 @@ describe("JsonObjectInput", () => {
     expect(misuse).toBeTypeOf("function");
   });
 
+  it("rejects promises and other thenables, and takes a then key that holds data", () => {
+    expectTypeOf<Promise<TodoState>>().not.toExtend<JsonObjectInput>();
+    expectTypeOf<PromiseLike<TodoState>>().not.toExtend<JsonObjectInput>();
+    expectTypeOf<{ then: () => void }>().not.toExtend<JsonObjectInput>();
+    expectTypeOf<{ then: string }>().toExtend<JsonObjectInput>();
+    expectTypeOf<{ then: { at: number } }>().toExtend<JsonObjectInput>();
+    expectTypeOf<{ then: string[] | null }>().toExtend<JsonObjectInput>();
+  });
+
   it("reads a JsonObject, which an interface-typed state is read from through unknown", () => {
     const backend = createMemoryBackend(todoState());
     expectTypeOf(backend.read()).toEqualTypeOf<JsonObject>();
@@ -71,6 +80,21 @@ describe("JsonObjectInput", () => {
 
     const state = backend.read() as unknown as TodoState;
     expect(state.todos[0].title).toBe("a");
+  });
+});
+
+describe("StoreAdapter", () => {
+  it("takes object state, of an interface or a class, and rejects arrays and promises", () => {
+    class TodoStore {
+      todos: TodoState["todos"] = [];
+      add(): void {}
+    }
+    expectTypeOf<StoreAdapter<TodoState>>().toBeObject();
+    expectTypeOf<StoreAdapter<TodoStore>>().toBeObject();
+    // @ts-expect-error An array is not an object state.
+    expectTypeOf<StoreAdapter<TodoState["todos"]>>().toBeObject();
+    // @ts-expect-error A promise is not an object state.
+    expectTypeOf<StoreAdapter<Promise<TodoState>>>().toBeObject();
   });
 });
 

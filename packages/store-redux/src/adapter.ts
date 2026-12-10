@@ -1,4 +1,8 @@
-import type { StoreAdapter, Unsubscribe } from "@homeostate/core";
+import type {
+  JsonObjectInput,
+  StoreAdapter,
+  Unsubscribe,
+} from "@homeostate/core";
 
 /**
  * The part of a Redux store the adapter uses. A Redux 4 or Redux 5 store, a Redux Toolkit
@@ -61,7 +65,7 @@ export function withHomeostate<S, A extends { type: string }, P = S>(
     isReplaceState(action) ? (action.payload as S) : reducer(state, action);
 }
 
-class ReduxAdapter<S extends object> implements StoreAdapter<S> {
+class ReduxAdapter<S extends JsonObjectInput> implements StoreAdapter<S> {
   private store: ReduxLikeStore<S>;
   private setStateAction: (state: S) => { type: string };
 
@@ -138,7 +142,7 @@ class ReduxAdapter<S extends object> implements StoreAdapter<S> {
  * engine.connect();
  * ```
  */
-export function createReduxAdapter<S extends object>(
+export function createReduxAdapter<S extends JsonObjectInput>(
   store: ReduxLikeStore<S>,
   setStateAction: (state: S) => { type: string } = replaceState,
 ): StoreAdapter<S> {

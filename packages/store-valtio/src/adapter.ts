@@ -1,8 +1,12 @@
 import { snapshot, subscribe } from "valtio/vanilla";
-import type { StoreAdapter, Unsubscribe } from "@homeostate/core";
+import type {
+  JsonObjectInput,
+  StoreAdapter,
+  Unsubscribe,
+} from "@homeostate/core";
 import { reconcile } from "./reconcile.js";
 
-class ValtioAdapter<S extends object> implements StoreAdapter<S> {
+class ValtioAdapter<S extends JsonObjectInput> implements StoreAdapter<S> {
   private state: S;
 
   /**
@@ -55,7 +59,7 @@ class ValtioAdapter<S extends object> implements StoreAdapter<S> {
  * state.count++;
  * ```
  */
-export function createValtioAdapter<S extends object>(
+export function createValtioAdapter<S extends JsonObjectInput>(
   state: S,
 ): StoreAdapter<S> {
   return new ValtioAdapter(state);

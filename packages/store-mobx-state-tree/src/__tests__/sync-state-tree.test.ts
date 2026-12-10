@@ -531,6 +531,7 @@ describe("syncStateTree", () => {
       const store = TodoStore.create();
 
       expect(() =>
+        // @ts-expect-error An array is not an object state; sync its parent.
         syncStateTree(store.todos, { backend: createMemoryBackend() }),
       ).toThrow(TypeError);
     });

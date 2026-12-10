@@ -1,4 +1,5 @@
 import type {
+  JsonObjectInput,
   SyncEngine,
   SyncEngineConfig,
   SyncEngineOptions,
@@ -130,6 +131,19 @@ const expectRecord = (
   );
 };
 
+/** Returns `value` if it can be a store's state, and throws a `TypeError` otherwise. */
+const expectState = <S>(value: S): S => {
+  if (value instanceof Promise)
+    throw new TypeError(
+      "StoreAdapter.getState() must return an object, got promise",
+    );
+  if (Array.isArray(value))
+    throw new TypeError(
+      "StoreAdapter.getState() must return an object, got array: wrap the array in an object, as { items: [...] }",
+    );
+  return expectRecord(value, "StoreAdapter.getState()", "an object") as S;
+};
+
 /** The statuses that hold no failure, shared so that equal fields mean the same object. */
 const DISCONNECTED: SyncStatus = Object.freeze({
   connected: false,
@@ -217,7 +231,7 @@ const syncPredicate = ({
  *
  * @see SyncEngineConfig
  */
-export function createSyncEngine<S extends object>(
+export function createSyncEngine<S extends JsonObjectInput>(
   options: SyncEngineOptions<S>,
 ): SyncEngine {
   const { backend, adapter, seed = true, schedule, onError } = options;
@@ -404,15 +418,7 @@ export function createSyncEngine<S extends object>(
   };
 
   const readStore = (): S =>
-    call(
-      "store",
-      () =>
-        expectRecord(
-          adapter.getState(),
-          "StoreAdapter.getState()",
-          "an object",
-        ) as S,
-    );
+    call("store", () => expectState(adapter.getState()));
 
   /**
    * Builds the next store state from `current`, whose synced part `synced` becomes `target`.
