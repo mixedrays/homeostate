@@ -57,22 +57,9 @@ const SECOND_STORE_MESSAGE =
 
 /**
  * Ties a writable atom's sync to Jotai's mounting: connects when the returned atom is first
- * mounted in a store, and disconnects when its last subscriber unmounts. Reading and writing the
- * returned atom behave like `target`. Needs Jotai 2.12 or later.
- *
- * Only mounting the returned atom, or an atom derived from it, starts sync. Mounting `target`
- * does not, so components must read the returned atom, or one that does must stay mounted.
- *
- * The atom syncs one store at a time, with one engine per store, and mounting it in a second
- * store while the first is mounted throws. Stores mounted one after another each sync. To sync
- * two stores at once, call `atomWithSync` once per store, each with its own backend on the same
- * document.
- *
- * Each mount is a reconnect: it adopts the backend, so edits made while unmounted are dropped
- * for every key the backend holds. If connecting throws, the error reaches whoever mounted the
- * atom, and that store stays unsynced until it is discarded. To keep a store from seeding its
- * initial state over the room's, mount the atom once the document holds it, such as after
- * `persistence.whenLoaded` has resolved.
+ * mounted in a store, and disconnects when its last subscriber unmounts. Only mounting the
+ * returned atom, or an atom derived from it, starts sync. Needs Jotai 2.12 or later. See
+ * {@link https://homeostate.pages.dev/docs/store-jotai/introduction#tying-sync-to-mounting | Tying sync to mounting}.
  *
  * @param target - Writable atom holding the synced state
  * @param options - The `backend`, any `CrdtBackend` such as `@homeostate/crdt-yjs`, and the sync
@@ -101,16 +88,8 @@ export function atomWithSync<
 
 /**
  * Ties the sync of a record of writable atoms to Jotai's mounting, as one state with one
- * top-level key per atom, typed from the atoms. See `createJotaiAdapter` for how a record syncs.
- *
- * Only mounting the returned atom, or an atom derived from it, starts sync. Reading a record's
- * atom does not, so mount the returned atom where components read the record's atoms directly.
- *
- * Given a record of atoms, a key the backend holds that the record does not list stays in the
- * backend as it is.
- *
- * If connecting throws, the error reaches whoever mounted the atom, and that store stays unsynced
- * until it is discarded.
+ * top-level key per atom, typed from the atoms. See `createJotaiAdapter` for how a record syncs,
+ * and {@link https://homeostate.pages.dev/docs/store-jotai/introduction#tying-sync-to-mounting | Tying sync to mounting}.
  *
  * @param atoms - Record of writable atoms, keyed by the synced key each one holds
  * @param options - The `backend` and the sync engine's config

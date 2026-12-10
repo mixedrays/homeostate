@@ -23,28 +23,10 @@ const handled = <T>(promise: Promise<T>): Promise<T> => {
 };
 
 /**
- * Keeps a CRDT document in a `PersistenceAdapter`, so its state outlives every peer and
- * the sync server: restore it on start, then store every update the document makes or
- * receives.
- *
- * Stored updates are applied to the document asynchronously; connect the sync engine
- * after `whenLoaded`, so `connect()` sees the restored keys instead of seeding the store's
- * defaults over them. `whenLoaded` resolves with a `PersistenceLoadResult`, which tells apart a
- * first start, a restored document, and a log that could not be read or applied in full.
- * The provider can connect at any time.
- *
- * Updates are appended one by one, and every `compactAfter` appends the stored log is
- * merged into a single snapshot. Several documents may share one key, in one tab or
- * across tabs: compaction only removes updates it has applied to its own document first.
- * When a stored update cannot be applied, the log is not compacted, so its bytes stay
- * available for recovery until `clear()`.
- *
- * Every failure goes to `onError` once, and the queue moves on. Later updates may depend on an
- * update that a failed write lost, so the next append that succeeds compacts once to store the
- * whole document again. While that update is missing, `flush()` and `destroy()` also compact
- * first. `compact()` and `clear()` reject with their own storage error; `flush()` and `destroy()`
- * reject while an update the document reported may still be missing from storage, until a
- * snapshot or `clear()` succeeds.
+ * Keeps a CRDT document in a `PersistenceAdapter`: restores it on start, then stores every update
+ * the document makes or receives. Connect the sync engine once `whenLoaded` resolves, and check
+ * its result. See
+ * {@link https://homeostate.pages.dev/docs/core/persistence#createpersistence | createPersistence}.
  *
  * @example
  * ```typescript

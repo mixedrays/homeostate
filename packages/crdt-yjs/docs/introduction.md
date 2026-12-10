@@ -67,7 +67,8 @@ new map under the same key keep only one of them.
 When a peer replaces the synced map, or a map holding it, no peer would see a write to the
 removed map, so from then on the backend's `read` and `write` throw an `Error` whose message
 says the synced `Y.Map` was removed. A subscribed backend notices the removal at once, as it is
-while its engine is connected: the engine reads, and reports the error as a failure with the
+while its engine is connected, even while an [update waits](#updates-out-of-order) for an earlier
+one: the engine reads, and reports the error as a failure with the
 source `'backend'`, to `onError` and in `getStatus().failure`. Without `onError`, the error
 propagates from the Yjs update that removed the map, as for any backend failure in a remote
 change. Each later store change fails the same way, and the store keeps its state. An engine

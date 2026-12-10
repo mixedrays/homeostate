@@ -58,6 +58,11 @@ The second argument holds the options, as in Zustand's own middlewares:
 `omit` and `keys` take the state's key names, so `{ backend, omit: ["draft"] }` keeps a draft
 on each device, and a misspelled key fails to compile.
 
+Pass the state type as the example does, with the curried `create<CounterState>()(...)`.
+TypeScript cannot infer it through the middleware from a creator that calls `set` or `get`, so
+`create(homeostate(...))` types the state as `JsonObjectInput`, whose every key is `any`, and
+`omit` and `keys` take any name.
+
 ### Connecting later
 
 With `connect: "manual"`, the store is created without touching the backend, and the app

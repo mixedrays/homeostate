@@ -218,34 +218,10 @@ class MobxAdapter<S extends object> implements StoreAdapter<S> {
 }
 
 /**
- * Creates a MobX-specific store adapter that bridges MobX stores with the sync engine.
- *
- * Without `keys`, the adapter syncs the store's observable data fields as they are when it is
- * created: every field `makeAutoObservable` or `makeObservable` made observable, and every data
- * property of an `observable({...})` object. Computeds, actions and fields that are not
- * observable stay local, and so do the fields `omit` names. `keys` syncs the fields it lists
- * instead. The synced state is typed as those fields alone, `Pick<S, K>`, without the store's
- * methods.
- *
- * `keys` may list only observable data fields: a field annotated `observable`, `observableRef`,
- * `observableShallow` or `observableStruct` (`observable.ref` and so on in MobX 6), one
- * `makeAutoObservable` made observable, including a declared field that is `undefined`, or a
- * data property of an `observable({...})` object, which may also be one the object gains later.
- * A computed getter looks like a field to TypeScript, but it cannot be assigned, so the adapter
- * throws for one when it is created, as it does for an action or other function, a field MobX
- * does not observe and a key a class store does not have. `omit` is not checked: leaving out a
- * field the adapter would not sync anyway is harmless.
- *
- * A remote change is reconciled into the observable tree rather than assigned over it: the
- * adapter diffs the incoming state against the snapshot it last handed out and writes only
- * the fields, elements and keys that differ. In MobX identity is the unit of reactivity, so
- * this is what keeps an `observer` row, a per-item `reaction` and a `useEffect` keyed on an
- * item quiet when that item did not change.
- *
- * A synced key a remote peer removes is deleted from an `observable({...})` object. A class
- * field made observable by `makeObservable` or `makeAutoObservable` cannot be deleted, so it
- * is set to `undefined`. Either way it is left out of the synced state, which omits every
- * synced key whose value is `undefined`, until a local assignment gives it a value again.
+ * Creates a store adapter for a MobX store, already made observable. It syncs the store's
+ * observable data fields but those `omit` names, or only those `keys` lists, and reconciles remote
+ * changes into the observable tree, so unchanged items keep their identity. See
+ * {@link https://homeostate.pages.dev/docs/store-mobx/introduction#usage | Usage}.
  *
  * @param store - The MobX store instance, already made observable
  * @param options - `keys` to sync only the fields it lists, or `omit` to keep some fields local
