@@ -1,8 +1,5 @@
-export {
-  createSyncEngine,
-  createSyncPredicate,
-  WriteLoopError,
-} from "./sync-engine.js";
+export { createSyncEngine, createSyncPredicate } from "./sync-engine.js";
+export { WriteLoopError } from "./write-loop.js";
 export { createPersistence } from "./persistence.js";
 export { scopeAdapter } from "./scope-adapter.js";
 export type { AdapterScope } from "./scope-adapter.js";

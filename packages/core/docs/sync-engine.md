@@ -958,5 +958,6 @@ type Unsubscribe = () => void;
 
 The cleanup function returned by a subscription. The engine calls it on disconnect.
 
-Source: [sync-engine.ts](../src/sync-engine.ts), [crdt-backend.ts](../src/crdt-backend.ts) and
+Source: [sync-engine.ts](../src/sync-engine.ts), [status.ts](../src/status.ts),
+[write-loop.ts](../src/write-loop.ts), [crdt-backend.ts](../src/crdt-backend.ts) and
 [types.ts](../src/types.ts).
