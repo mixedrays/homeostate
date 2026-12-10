@@ -347,5 +347,5 @@ The setup helper for Jotai from `@homeostate/store-jotai`: `atomWithSync(target,
 The object from `createAutomergeHandle` that holds the current, immutable Automerge document so that the CRDT backend and replication code share it.
 
 **Changeset**:
-A `.changeset/*.md` file that records the version bump and changelog entry for changed published packages; see [RELEASE.md](RELEASE.md).
+A `.changeset/*.md` file that records the version bump and changelog entry for changed published packages; see [contributing/releasing.md](contributing/releasing.md).
 Never use "changeset" for an edit script or a set of updates.
