@@ -58,9 +58,8 @@ same render.
 ## What the status does not tell
 
 > [!WARNING]
-> The status describes the engine and says nothing about the network. `connected` means the engine
-> is done reconciling and subscribed to the store and the backend. It does not mean a peer is
-> online or that the room has arrived.
+> The status says nothing about the network; see
+> [Sync status](../../core/docs/sync-engine.md#sync-status).
 
 So the hook sits next to a status built on the provider and does not replace it. With a
 y-websocket provider, the engine reported `connected` with no `failure` whether the sync server
