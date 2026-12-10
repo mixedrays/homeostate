@@ -41,8 +41,9 @@ threshold. Timings are advisory and not asserted.
 Every fixture renders the same tree, `App → SearchBox, List → Row × N, Footer`, and each
 component counts its renders. Components are memoized the idiomatic way for their library
 (`React.memo` with a selector per component for Redux, Zustand and TanStack Store, `useAtomValue`
-for Jotai, `useSnapshot` for Valtio, `observer()` for MobX and MST), so the only difference left is what the adapter does to identity. A fixture must render
-one component per row; `measure` throws otherwise.
+for Jotai, `useSnapshot` for Valtio, `observer()` for MobX and MST), so the only difference left
+is what the adapter does to identity. A fixture must render one component per row; `measure`
+throws otherwise.
 
 To add an adapter, add a fixture in `src/fixtures/` and register it in
 `src/fixtures/index.ts`:
