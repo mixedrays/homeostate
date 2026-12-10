@@ -57,7 +57,7 @@ pnpm dev          # every app's dev server
 pnpm build
 pnpm typecheck
 pnpm lint
-pnpm format       # CI runs pnpm format:check
+pnpm format
 pnpm test
 pnpm bench:crdt   # pnpm bench:crdt -- --help for options
 pnpm bench:store
@@ -67,7 +67,7 @@ pnpm docs         # docs site on http://localhost:5190
 
 Run one package's script with `pnpm --filter <name> <script>`.
 
-Releasing: see [RELEASE.md](RELEASE.md).
+Contributing (branching, validation, commits, releasing): see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Third-party notices
 
