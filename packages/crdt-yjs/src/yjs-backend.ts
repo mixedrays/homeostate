@@ -143,23 +143,11 @@ const countTransactions = (doc: Y.Doc): Transactions => {
 };
 
 /**
- * Creates a CrdtBackend over the Y.Map called `name` inside `doc`, or over `map`, which may be
- * nested in another shared type or live in a subdocument, but must already be part of a
- * document.
- *
- * Writes run in a transaction tagged with `backend.origin`, and `subscribe` skips events from
- * that origin, so the engine only hears about remote changes.
- *
- * While its document holds an update waiting for an earlier one, a subscribed backend shows the
- * state as the engine last read or wrote it (with `schedule`, at its last flush or write) and
- * reports nothing, then reports one change when the earlier update arrives. An unsubscribed
- * backend, as during `connect()`, shows that state only if it read or wrote the map after the
- * map's last change before that update, and otherwise the map as it is. See
+ * Creates a CrdtBackend over the Y.Map called `name` inside `doc`, or over `map`, which must
+ * already be part of a document. Its writes carry `backend.origin`, which `subscribe` skips, so
+ * the engine hears only other changes. See
+ * {@link https://homeostate.pages.dev/docs/crdt-yjs/introduction#map-and-origin | Map and origin} and
  * {@link https://homeostate.pages.dev/docs/crdt-yjs/introduction#updates-out-of-order | Updates out of order}.
- *
- * Once a peer removes the map, as by replacing it or a map holding it, `read` and `write` throw.
- * A subscribed backend then reports one change at once, even while an update waits, so that the
- * engine reads and reports the error.
  *
  * @example
  * ```typescript

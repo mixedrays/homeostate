@@ -22,24 +22,10 @@ export type SyncMobxStoreOptions<
   MobxAdapterOptions<S, K, O>;
 
 /**
- * Syncs a MobX store with a CRDT backend in one call. It takes the store, already made observable,
- * and its options: the `backend`, any `CrdtBackend` such as `@homeostate/crdt-yjs`,
- * `@homeostate/crdt-loro` or `@homeostate/crdt-automerge`, the `connect` mode, the store adapter's
- * `keys` or `omit`, and the sync engine's config (`filter`, `seed`, `schedule`, `onError`). It
- * creates the store adapter and the sync engine and returns the engine, so `engine.disconnect()`
- * stops syncing and `engine.connect()` syncs again.
- *
- * The store connects before the helper returns. With `connect: "manual"`, the helper lists the
- * store's fields, or checks the ones `keys` names, when it is called, but reads and writes no
- * state until the app calls `engine.connect()`, for example once its provider has synced or
- * `persistence.whenLoaded` has resolved, so that the store does not seed its initial state over
- * the room's. A field added afterwards to an `observable({...})` store is not synced unless
- * `keys` names it.
- *
- * `keys` and `omit` choose the synced fields as in {@link createMobxAdapter}, and without them the
- * helper syncs every observable data field; `keys` may list only observable data fields. A key
- * the room holds outside the store's synced fields, such as one a peer running a newer version of
- * the app adds, stays in the room as it is.
+ * Syncs a MobX store, already made observable, with a CRDT backend in one call: it creates the
+ * store adapter and the sync engine, connects them unless `connect` is `"manual"`, and returns the
+ * engine. `keys` and `omit` choose the synced fields as in {@link createMobxAdapter}. See
+ * {@link https://homeostate.pages.dev/docs/store-mobx/introduction#usage | Usage}.
  *
  * @param store - The MobX store instance, already made observable
  * @param options - The backend, the connect mode, the adapter's options and the engine's config
