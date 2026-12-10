@@ -79,13 +79,11 @@ const useCounter = create<CounterState>()(
 provider.once("sync", () => useCounter.homeostate.connect());
 ```
 
-Until then the store works locally. Connecting then works as on any `connect()`: the room's
-values replace the store's for every key the room holds, edits made meanwhile included, and
-keys the room lacks seed it.
+Until then the store works locally; [Connecting](/docs/concepts#connecting) says what becomes of
+the edits made meanwhile.
 
-Waiting this way keeps the store's initial state from competing with a populated room; see
-[Waiting for the room](../../core/docs/sync-engine.md#waiting-for-the-room) for what to wait
-for, such as `persistence.whenLoaded`.
+[Waiting for the room](../../core/docs/sync-engine.md#waiting-for-the-room) says what to wait for,
+such as `persistence.whenLoaded`, and why.
 
 To sync a store you already have, create the engine yourself with `createZustandAdapter`:
 
@@ -100,8 +98,8 @@ const engine = createSyncEngine({
 engine.connect();
 ```
 
-Only data is synced: the engine never syncs actions and other functions in the state, and
-remote changes leave them in place.
+Only data is synced: actions and other functions in the state stay local, as
+[Choosing what to sync](/docs/concepts#choosing-what-to-sync) says.
 
 `homeostate` syncs the store's root and cannot take a scoped adapter. To sync a nested slice, or
 several slices to several rooms, wrap `createZustandAdapter` in
@@ -167,9 +165,8 @@ first hydration. If the rehydrate fails, the store reconnects once `rehydrate()`
 store that was syncing keeps syncing; with several rehydrates in flight, it waits for the
 latest. A store the app disconnected, before or during the rehydrate, stays disconnected.
 
-Connecting then works as on any [`connect()`](/docs/concepts#connecting): the room wins over
-the persisted state, and persisted keys the room lacks seed it. So edits persisted while
-offline are lost when the room already has state; keeping them across a reconnect is not
-supported yet. For offline apps, persist the CRDT document with
-[`createPersistence`](../../core/docs/persistence.md#createpersistence) instead of the store: the document records offline
-edits and merges them with the room's.
+Connecting then works as on any [`connect()`](/docs/concepts#connecting), so edits persisted while
+offline are lost when the room already has state; keeping them across a reconnect is not supported
+yet. For offline apps, persist the CRDT document with
+[`createPersistence`](../../core/docs/persistence.md#createpersistence) instead of the store: the
+document records offline edits and merges them with the room's.

@@ -240,9 +240,8 @@ written directly.
 > Restoring a log entry is not local time travel: it replaces the shared state for every
 > peer in the room.
 
-While the engine is disconnected, edits stay in the local store. Reconnecting adopts the
-backend's values, as [`connect()`](/docs/concepts#connecting) always does,
-so edits made in the meantime to keys the backend holds are dropped.
+While the engine is disconnected, edits stay in the local store;
+[Connecting](/docs/concepts#connecting) says what a reconnect drops of them.
 
 ## Styles
 

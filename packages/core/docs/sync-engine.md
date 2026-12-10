@@ -460,9 +460,8 @@ deletions. Unchanged subtrees keep their identity. Store
 notifications raised synchronously while the engine applies remote state are ignored to avoid
 echoing that state back.
 
-Reconnecting runs reconciliation again: backend values replace disconnected local edits
-for matching keys. For offline editing, leave the engine connected and disconnect the
-network provider instead. See [Connecting](/docs/concepts#connecting).
+Reconnecting runs reconciliation again; [Connecting](/docs/concepts#connecting) says what it
+drops of the edits made while disconnected, and how to edit offline instead.
 
 ### Sync events
 
@@ -526,7 +525,7 @@ const unsubscribe = engine.subscribe(() => {
 > The status describes the engine and says nothing about the network. `connected` means the engine
 > is done reconciling and subscribed to the store and the backend, and it stays `true` while the
 > provider is offline or the sync server is down. Read the provider's own state to show whether a
-> peer is online.
+> peer is online or the room's state has arrived.
 
 | Field       | Value                                                                                                                                      |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |

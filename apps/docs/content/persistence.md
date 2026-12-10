@@ -139,10 +139,8 @@ restored, as on a first visit; a log that could not be applied stays in storage 
 [Unreadable stored updates](#unreadable-stored-updates). To hold writes back instead, leave the
 engine disconnected, as above.
 
-The errors are the ones `onError`
-received while loading, not those of later writes. The result only describes restoring the
-document: `"loaded"` does not mean the initial snapshot is written or that peers have synced.
-Await `flush()` for storage writes.
+The result only describes restoring the document, not storage writes or peers; see
+[`PersistenceLoadResult`](../../../packages/core/docs/persistence.md#persistenceloadresult).
 
 ## Choosing storage
 
@@ -239,12 +237,7 @@ await persistence.clear(); // stop storing and delete the stored document, e.g. 
 [Checking what was restored](#checking-what-was-restored).
 
 The other methods reject when their storage work fails, with the error `onError` also
-received. A failed write can leave later updates unrestorable, since they depend on it, so
-persistence stores the whole document again after the next write that succeeds, and on each
-`flush()` and `destroy()`. They reject only when that fails too, while an update the document
-reported may still be missing from storage, also after a failure before the call;
-`compact()` and `clear()` reject with their own storage error. So a sign-out can tell whether
-local data was deleted:
+received, so a sign-out can tell whether local data was deleted:
 
 ```ts
 try {
@@ -261,13 +254,11 @@ and [which failures each method reports](../../../packages/core/docs/persistence
 ## Unreadable stored updates
 
 A stored update can fail to apply: its bytes were damaged, or the key was used before for a
-document of another CRDT library. The error goes to `onError`, the rest of the log is applied,
-`whenLoaded` resolves with `"partial"`, and the stored log is kept as it is: compaction leaves it alone, so nothing that failed to
-restore is deleted. To recover, read the log with the adapter's `load(key)`, keep what the app
-can use, then call `persistence.clear()` to delete it on purpose. Use a distinct key for each
-CRDT library. The
+document of another CRDT library. `whenLoaded` then resolves with `"partial"`, and the stored log
+is kept as it is, so nothing that failed to restore is deleted. Use a distinct key for each CRDT
+library. The
 [API reference](../../../packages/core/docs/persistence.md#stored-updates-that-cannot-be-applied)
-describes what happens on load and on each compaction.
+says what happens on load and on each compaction, and how to recover.
 
 ## Several tabs
 
@@ -279,14 +270,9 @@ kept, so no tab loses another's edits:
 - **IndexedDB** writes each append and compaction in one transaction.
 - **localStorage** has no transactions, so the adapter holds a
   [Web Lock](https://developer.mozilla.org/docs/Web/API/Web_Locks_API) for the key while it
-  reads and rewrites the document's entry. Browsers provide Web Locks in secure contexts only,
-  https and `localhost`. On a page opened over plain http from another address, such as a LAN
-  IP, every write rejects with an error saying so, through `onError` and `flush()`. Serve the
-  page over https, or pass `coordination: "single-writer"` when only one tab writes the
-  storage, as with `sessionStorage`; two tabs writing one key in that mode can lose each
-  other's updates. The
+  rewrites the document's entry. Web Locks need https or `localhost`; the
   [adapter's documentation](../../../packages/persist-local-storage/docs/introduction.md#several-tabs)
-  has the details.
+  says what fails without them, and when `coordination: "single-writer"` is safe instead.
 
 `clear()` deletes the stored document for every tab, but another tab that still persists the
 key writes it again with its next update.

@@ -52,8 +52,8 @@ engine.disconnect(); // stop syncing
 engine.connect(); // sync again
 ```
 
-The node connects before the helper returns: a key the room holds replaces the node's value, and
-the keys the room lacks are seeded from the node unless `seed` is `false`.
+The node connects before the helper returns; [Connecting](/docs/concepts#connecting) says how it
+reconciles with the room.
 
 | Option                                                  | Default  | Description                                                                                                        |
 | ------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -81,9 +81,8 @@ syncStateTree(root.list, { backend });
 See [Object state](../../core/docs/sync-engine.md#object-state).
 
 A key the room holds outside the model, such as one a peer running a newer version of the app adds,
-never reaches the node and stays in the room as it is, with or without `keys`: this peer deletes
-only the keys of its snapshot that it removes. See
-[Keys this peer does not sync](../../core/docs/sync-engine.md#keys-this-peer-does-not-sync).
+never reaches the node, with or without `keys`, and is kept as
+[Keys this peer does not sync](../../core/docs/sync-engine.md#keys-this-peer-does-not-sync) says.
 
 ### The node's lifetime
 
@@ -119,9 +118,8 @@ provider.once("sync", () => engine.connect());
 
 A deferred `connect()` like this one throws from its callback if it fires after `destroy(node)`.
 
-Waiting this way keeps the node's initial state from competing with a populated room; see
-[Waiting for the room](../../core/docs/sync-engine.md#waiting-for-the-room) for what to wait
-for, such as `persistence.whenLoaded`.
+[Waiting for the room](../../core/docs/sync-engine.md#waiting-for-the-room) says what to wait for,
+such as `persistence.whenLoaded`, and why.
 
 ### Without the helper
 
@@ -161,9 +159,8 @@ const engine = syncStateTree(store, {
 });
 ```
 
-A remote change is applied outside any reaction, so without `onError` an error from it
-propagates to the provider as with any other store. See
-[Reporting errors](../../core/docs/sync-engine.md#reporting-errors).
+A remote change is applied outside any reaction, so its errors go where
+[Reporting errors](../../core/docs/sync-engine.md#reporting-errors) says, as for any other store.
 
 ### Remote state that does not fit the model
 
