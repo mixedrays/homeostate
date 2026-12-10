@@ -21,7 +21,9 @@ interface MemoryBackend extends CrdtBackend {
 ```
 
 Returns a [CrdtBackend](./sync-engine.md#crdtbackend) with an extra `receive` method. The
-initial state defaults to `{}`. Values are copied through JSON, so use plain JSON.
+initial state defaults to `{}`. Values are copied through JSON, so use plain JSON. Like every
+CRDT library, it stores a lone surrogate in a string or key as U+FFFD; see
+[toJsonValue](./diffing.md#tojsonvalue).
 
 | Member                | Returns       | Behavior                                                                                                                        |
 | --------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |

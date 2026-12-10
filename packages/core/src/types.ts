@@ -39,7 +39,8 @@ export interface StoreAdapter<S extends object> {
   getState: () => S;
 
   /**
-   * Replace the store state. Called only for changes coming from the backend; the
+   * Replace the store state. Called for changes coming from the backend, and to give the store
+   * U+FFFD for each lone surrogate in what it wrote, as the backend stores it; the
    * engine ignores store notifications raised while it runs, so the adapter needs no
    * echo suppression of its own. When it returns, the engine compares the store's synced state
    * with what it applied. If they differ, for example because the store normalised a key or

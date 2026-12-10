@@ -719,6 +719,75 @@ describe("getChanges", () => {
       },
     );
 
+    it("replaces lone surrogates with U+FFFD in the strings and keys it writes", () => {
+      const cut = "hi \uD83D";
+
+      expect(
+        getChanges({}, { s: cut, list: [cut], m: { [cut]: cut } }, json),
+      ).toEqual([
+        { type: "insert", key: "s", value: "hi \uFFFD" },
+        { type: "insert", key: "list", value: ["hi \uFFFD"] },
+        { type: "insert", key: "m", value: { "hi \uFFFD": "hi \uFFFD" } },
+      ]);
+      expect(getChanges({ m: {} }, { m: { [cut]: 1 } }, json)).toEqual([
+        {
+          type: "edit",
+          key: "m",
+          kind: "record",
+          changes: [{ type: "insert", key: "hi \uFFFD", value: 1 }],
+        },
+      ]);
+      expect(getChanges({ s: "a" }, { s: cut }, json)).toEqual([
+        { type: "update", key: "s", value: "hi \uFFFD" },
+      ]);
+    });
+
+    it("finds no change where one side holds U+FFFD for the other's lone surrogate", () => {
+      const cut = "hi \uD83D";
+      const replaced = "hi \uFFFD";
+
+      expect(
+        getChanges(
+          { s: replaced, list: [replaced], m: { [replaced]: [replaced] } },
+          { s: cut, list: [cut], m: { [cut]: [cut] } },
+          json,
+        ),
+      ).toEqual([]);
+      expect(
+        getChanges(
+          { list: [{ [replaced]: 1 }] },
+          { list: [{ [cut]: 1 }] },
+          json,
+        ),
+      ).toEqual([]);
+      expect(
+        getChanges({ s: cut }, { s: replaced }, { ...json, text: () => true }),
+      ).toEqual([]);
+    });
+
+    it("edits a text with its lone surrogates replaced, at the same offsets", () => {
+      const text = { ...json, text: () => true };
+
+      expect(getChanges({ s: "hi \uD83D" }, { s: "hi \uD83D!" }, text)).toEqual(
+        [
+          {
+            type: "edit",
+            key: "s",
+            kind: "text",
+            changes: [{ type: "insert", key: 4, value: "!" }],
+          },
+        ],
+      );
+      expect(getChanges({ s: "a" }, { s: "a\uDE42b" }, text)).toEqual([
+        {
+          type: "edit",
+          key: "s",
+          kind: "text",
+          changes: [{ type: "insert", key: 1, value: "\uFFFDb" }],
+        },
+      ]);
+    });
+
     it("diffs a Date as its ISO string, so one the document holds as a string is unchanged", () => {
       const iso = "1970-01-01T00:00:00.000Z";
 
