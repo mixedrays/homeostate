@@ -211,14 +211,9 @@ export function createSyncEngine<S extends JsonObjectInput>(
   let applyPending = false;
   /** The flush handed to `schedule` and not run yet; any earlier flush does nothing when called. */
   let scheduledFlush: (() => void) | null = null;
+  const batchWrites = adapter.batchWrites === true;
   /**
-   * Queues the write of a local change, when the adapter batches its writes; see
-   * `StoreAdapter.batchWrites`. Without it, each notification is written at once.
-   */
-  const scheduleWrite: ((flush: () => void) => void) | undefined =
-    adapter.batchWrites === true ? queueMicrotask : undefined;
-  /**
-   * The flush queued with `scheduleWrite` and not run yet, while the store holds a local change
+   * The flush queued with `queueMicrotask` and not run yet, while the store holds a local change
    * the engine has not written. Any other flush does nothing when called.
    */
   let queuedWrite: (() => void) | null = null;
@@ -539,11 +534,10 @@ export function createSyncEngine<S extends JsonObjectInput>(
     status.emit("remote");
   };
 
-  const runPendingApply = (): boolean => {
-    if (!applyPending) return false;
+  const runPendingApply = (): void => {
+    if (!applyPending) return;
     applyPending = false;
     syncToStore();
-    return true;
   };
 
   const onRemoteChange = (): void => {
@@ -618,12 +612,12 @@ export function createSyncEngine<S extends JsonObjectInput>(
   };
 
   /**
-   * Writes the local change at once or, with `scheduleWrite`, queues one write covering every
+   * Writes the local change at once or, with `batchWrites`, queues one write covering every
    * notification until it runs. An echo of `setState` is ignored.
    */
   const onStoreChange = (): void => {
     if (applyingRemote) return;
-    if (scheduleWrite === undefined) {
+    if (!batchWrites) {
       guarded(syncToBackend);
       return;
     }
@@ -636,7 +630,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
       guarded(syncToBackend);
     };
     queuedWrite = flush;
-    scheduleWrite(flush);
+    queueMicrotask(flush);
   };
 
   const unsubscribeAll = (): void => {
@@ -644,17 +638,6 @@ export function createSyncEngine<S extends JsonObjectInput>(
     backendUnsubscribe = null;
     storeUnsubscribe?.();
     storeUnsubscribe = null;
-  };
-
-  const stopSyncing = (): void => {
-    queuedWrite = null;
-    unsubscribeAll();
-    // A disconnected engine hears no remote change, so it reads the backend again on connect.
-    lastSynced = undefined;
-    heldKeys = new Set();
-    loops.restart();
-    status.setConnected(false);
-    status.emit("disconnect");
   };
 
   /**
@@ -721,7 +704,14 @@ export function createSyncEngine<S extends JsonObjectInput>(
         guarded(write ? syncToBackend : runPendingApply);
       } finally {
         // Also when the pending apply or write threw: the engine is disconnected all the same.
-        stopSyncing();
+        queuedWrite = null;
+        unsubscribeAll();
+        // A disconnected engine hears no remote change, so it reads the backend again on connect.
+        lastSynced = undefined;
+        heldKeys = new Set();
+        loops.restart();
+        status.setConnected(false);
+        status.emit("disconnect");
       }
     },
 
