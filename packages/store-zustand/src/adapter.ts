@@ -1,7 +1,11 @@
 import type { StoreApi as ZustandStoreApi } from "zustand";
-import type { StoreAdapter, Unsubscribe } from "@homeostate/core";
+import type {
+  JsonObjectInput,
+  StoreAdapter,
+  Unsubscribe,
+} from "@homeostate/core";
 
-class ZustandAdapter<S extends object> implements StoreAdapter<S> {
+class ZustandAdapter<S extends JsonObjectInput> implements StoreAdapter<S> {
   private store: ZustandStoreApi<S>;
 
   constructor(store: ZustandStoreApi<S>) {
@@ -39,7 +43,7 @@ class ZustandAdapter<S extends object> implements StoreAdapter<S> {
  * engine.connect();
  * ```
  */
-export function createZustandAdapter<S extends object>(
+export function createZustandAdapter<S extends JsonObjectInput>(
   store: ZustandStoreApi<S>,
 ): StoreAdapter<S> {
   return new ZustandAdapter(store);

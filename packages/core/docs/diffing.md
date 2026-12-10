@@ -12,6 +12,7 @@ turn a JSON snapshot into small edits that keep unchanged containers in place.
 ## getChanges
 
 ```ts
+// Also rules out promises: `then` may hold anything but a function.
 type JsonObjectInput = { [key: string]: any; [Symbol.iterator]?: never };
 type TextPolicy = (path: readonly (string | number)[]) => boolean;
 

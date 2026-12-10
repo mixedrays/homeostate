@@ -2,6 +2,7 @@ import { atom, type WritableAtom } from "jotai/vanilla";
 import {
   createSyncEngine,
   type JsonObject,
+  type JsonObjectInput,
   type SetupOptions,
   type SyncEngine,
   type SyncEngineConfig,
@@ -26,9 +27,8 @@ type OmitConnect<O> = O extends unknown ? Omit<O, "connect"> : never;
  * `filter`, `keys` and `omit` are typed by `S`. They have no `connect` mode: the atom connects
  * when it is mounted.
  */
-export type AtomWithSyncOptions<S extends object = JsonObject> = OmitConnect<
-  SetupOptions<S>
->;
+export type AtomWithSyncOptions<S extends JsonObjectInput = JsonObject> =
+  OmitConnect<SetupOptions<S>>;
 
 /** What one `atomWithSync` atom keeps per Jotai store. */
 interface StoreSlot {
@@ -90,7 +90,11 @@ const SECOND_STORE_MESSAGE =
  * });
  * ```
  */
-export function atomWithSync<S extends object, Args extends unknown[], Result>(
+export function atomWithSync<
+  S extends JsonObjectInput,
+  Args extends unknown[],
+  Result,
+>(
   target: WritableAtom<S, Args, Result> & SyncedAtom<NoInfer<S>>,
   options: NoInfer<AtomWithSyncOptions<S>>,
 ): WritableAtom<S, Args, Result>;

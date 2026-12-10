@@ -1,4 +1,5 @@
 import type {
+  JsonObjectInput,
   SyncEngine,
   SyncEngineConfig,
   SyncEngineOptions,
@@ -131,6 +132,19 @@ const expectRecord = (
   );
 };
 
+/** Returns `value` if it can be a store's state, and throws a `TypeError` otherwise. */
+const expectState = <S>(value: S): S => {
+  if (value instanceof Promise)
+    throw new TypeError(
+      "StoreAdapter.getState() must return an object, got promise",
+    );
+  if (Array.isArray(value))
+    throw new TypeError(
+      "StoreAdapter.getState() must return an object, got array: wrap the array in an object, as { items: [...] }",
+    );
+  return expectRecord(value, "StoreAdapter.getState()", "an object") as S;
+};
+
 /** Warned once per engine, when it first replaces a lone surrogate in the store's state. */
 const LONE_SURROGATE_MESSAGE =
   "replaced lone surrogates in synced strings or keys with U+FFFD, in the store as in the " +
@@ -234,7 +248,7 @@ export function createSyncPredicate<S extends object>(
  *
  * @see SyncEngineConfig
  */
-export function createSyncEngine<S extends object>(
+export function createSyncEngine<S extends JsonObjectInput>(
   options: SyncEngineOptions<S>,
 ): SyncEngine {
   const { backend, adapter, seed = true, schedule, onError } = options;
@@ -422,15 +436,7 @@ export function createSyncEngine<S extends object>(
   };
 
   const readStore = (): S =>
-    call(
-      "store",
-      () =>
-        expectRecord(
-          adapter.getState(),
-          "StoreAdapter.getState()",
-          "an object",
-        ) as S,
-    );
+    call("store", () => expectState(adapter.getState()));
 
   /**
    * Builds the next store state from `current`, whose synced part `synced` becomes `target`.

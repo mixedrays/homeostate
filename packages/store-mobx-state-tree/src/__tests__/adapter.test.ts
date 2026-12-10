@@ -412,3 +412,22 @@ describe("an invalid remote snapshot", () => {
     });
   });
 });
+
+describe("an array node", () => {
+  it("is a type error, and makes connect throw before writing", () => {
+    const store = createStore();
+    const backend = createMemoryBackend({ 0: { id: "3", title: "c" } });
+    const write = vi.spyOn(backend, "write");
+    // @ts-expect-error An array is not an object state; sync its parent.
+    const adapter = createMobxStateTreeAdapter(store.todos);
+
+    expect(() => createSyncEngine({ backend, adapter }).connect()).toThrow(
+      new TypeError(
+        "StoreAdapter.getState() must return an object, got array: wrap the array in an object, as { items: [...] }",
+      ),
+    );
+
+    expect(write).not.toHaveBeenCalled();
+    expect(getSnapshot(store.todos)).toHaveLength(2);
+  });
+});

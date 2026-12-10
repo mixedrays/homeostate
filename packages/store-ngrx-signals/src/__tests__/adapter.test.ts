@@ -114,3 +114,18 @@ describe("NgRx Signals adapter", () => {
     engine.disconnect();
   });
 });
+
+describe("array state", () => {
+  it("is a type error, since only an object's keys can sync", () => {
+    const misuse = () => {
+      const store = signalState({ todos: [{ id: "1" }] });
+      createNgrxSignalsAdapter(store, {
+        // @ts-expect-error An array is not an object state; wrap it in one.
+        select: (state) => state.todos,
+        replace: () => {},
+        injector: Injector.create({ providers: [] }),
+      });
+    };
+    expect(misuse).toBeTypeOf("function");
+  });
+});

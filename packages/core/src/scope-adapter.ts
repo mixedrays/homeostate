@@ -2,7 +2,10 @@ import { jsonEqual } from "./json.js";
 import type { JsonObjectInput, StoreAdapter } from "./types.js";
 
 /** How `scopeAdapter` reaches one slice `T` of a store whose state is `S`. */
-export interface AdapterScope<S extends object, T extends JsonObjectInput> {
+export interface AdapterScope<
+  S extends JsonObjectInput,
+  T extends JsonObjectInput,
+> {
   /**
    * Reads the slice from the store's state, as a function of `state` alone. It must return an
    * object that is not an array, and it may build a new one on every call, as with
@@ -39,10 +42,10 @@ export interface AdapterScope<S extends object, T extends JsonObjectInput> {
  * }).connect();
  * ```
  */
-export function scopeAdapter<S extends object, T extends JsonObjectInput>(
-  adapter: StoreAdapter<S>,
-  scope: AdapterScope<S, T>,
-): StoreAdapter<T> {
+export function scopeAdapter<
+  S extends JsonObjectInput,
+  T extends JsonObjectInput,
+>(adapter: StoreAdapter<S>, scope: AdapterScope<S, T>): StoreAdapter<T> {
   // One slice object per root state, even when `get` builds a new one; otherwise the engine
   // misses a store ignoring a change and writes its old state over the backend.
   let root: S | undefined;

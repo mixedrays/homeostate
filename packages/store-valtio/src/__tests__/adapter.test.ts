@@ -245,3 +245,13 @@ describe("ValtioAdapter", () => {
     expect(backend.read()).toEqual({ log: ["local"], title: "remote" });
   });
 });
+
+describe("array state", () => {
+  it("is a type error, since only an object's keys can sync", () => {
+    const misuse = () => {
+      // @ts-expect-error An array is not an object state; wrap it in one.
+      createValtioAdapter(proxy([{ id: "1" }]));
+    };
+    expect(misuse).toBeTypeOf("function");
+  });
+});

@@ -1,5 +1,10 @@
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
-import { atom, createStore, getDefaultStore } from "jotai/vanilla";
+import {
+  atom,
+  createStore,
+  getDefaultStore,
+  type PrimitiveAtom,
+} from "jotai/vanilla";
 import { atomWithReset, atomWithStorage } from "jotai/vanilla/utils";
 import { createSyncEngine, type StoreAdapter } from "@homeostate/core";
 import { createMemoryBackend } from "@homeostate/core/testing";
@@ -159,6 +164,44 @@ describe("JotaiAdapter", () => {
     createJotaiAdapter(writesAnother);
     // @ts-expect-error The synced state must be an object.
     createJotaiAdapter(atom(0));
+    // @ts-expect-error An array is not an object state; wrap it in one.
+    createJotaiAdapter(atom([{ id: "1" }]));
+    // @ts-expect-error An async atom holds a promise, not an object state.
+    createJotaiAdapter(atom(Promise.resolve({ count: 0, label: "a" })));
+  });
+
+  it("throws from connect for an array atom, before writing the backend or the atom", () => {
+    const store = createStore();
+    const todosAtom = atom([{ id: "1" }]);
+    const backend = createMemoryBackend({ 0: { id: "2" } });
+    // The types reject the atom; a cast one still fails at runtime.
+    const adapter = createJotaiAdapter(
+      todosAtom as unknown as PrimitiveAtom<object>,
+      store,
+    );
+
+    expect(() => createSyncEngine({ backend, adapter }).connect()).toThrow(
+      new TypeError(
+        "StoreAdapter.getState() must return an object, got array: wrap the array in an object, as { items: [...] }",
+      ),
+    );
+
+    expect(store.get(todosAtom)).toEqual([{ id: "1" }]);
+    expect(backend.read()).toEqual({ 0: { id: "2" } });
+  });
+
+  it("syncs an array wrapped in an object", () => {
+    const store = createStore();
+    const todosAtom = atom({ todos: [{ id: "1" }] });
+    const backend = createMemoryBackend();
+    createSyncEngine({
+      backend,
+      adapter: createJotaiAdapter(todosAtom, store),
+    }).connect();
+
+    backend.receive({ todos: [{ id: "1" }, { id: "2" }] });
+
+    expect(store.get(todosAtom).todos).toEqual([{ id: "1" }, { id: "2" }]);
   });
 });
 

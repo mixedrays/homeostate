@@ -500,6 +500,10 @@ describe("atomWithSync", () => {
       atomWithSync(writeOnly, { backend });
       // @ts-expect-error The atom's write does not take its own value.
       atomWithSync(writesAnother, { backend });
+      // @ts-expect-error An array is not an object state; wrap it in one.
+      atomWithSync(atom([{ id: "1" }]), { backend });
+      // @ts-expect-error An async atom holds a promise, not an object state.
+      atomWithSync(atom(Promise.resolve({ count: 0 })), { backend });
     });
 
     it("types a record's state from its atoms", () => {

@@ -604,7 +604,7 @@ to compare each peer's store only on the keys that peer syncs.
 ## StoreAdapter
 
 ```ts
-interface StoreAdapter<S extends object> {
+interface StoreAdapter<S extends JsonObjectInput> {
   getState: () => S;
   setState: (state: S) => void;
   subscribe: (onStoreChange: () => void) => Unsubscribe;
@@ -614,13 +614,25 @@ interface StoreAdapter<S extends object> {
 
 | Member                | Contract                                                                                                                                                                                                                  |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `getState()`          | Returns the current store state, as an object.                                                                                                                                                                            |
+| `getState()`          | Returns the current store state, as an object: not an array or a promise; see [Object state](#object-state).                                                                                                              |
 | `setState(state)`     | Replaces the state with the engine's reconciled state. Called for backend changes and, when needed, during connection. What the store changes meanwhile is written back; see [Write loops](#write-loops).                 |
 | `subscribe(callback)` | Calls the callback synchronously when the store changes; returns a function that removes that subscription.                                                                                                               |
 | `batchWrites`         | `true` for a store that notifies once per property set, so that one change notifies several times. The engine then writes once per microtask, and a wrapping adapter must keep it; see [Batched writes](#batched-writes). |
 
 Use a `store-*` package for your state manager, or implement this interface for your own
 store. `S` may include local actions, but the part selected for sync must be plain JSON.
+
+### Object state
+
+The state is an object whose top-level keys sync, a `JsonObjectInput`. An array or a promise,
+such as an array atom or an async atom, fails to compile in every `store-*` package, and
+`connect()` throws a `TypeError` for one before it writes anything. Wrap an array in an object:
+
+```ts
+const todosAtom = atom({ todos: [{ id: "1", title: "a" }] });
+```
+
+For an array inside a store, see [Array slices](#array-slices).
 
 Update the synced state immutably, with a new object for every container that changes. The
 engine diffs each write against the state it last wrote, and a container that is the same
@@ -657,12 +669,12 @@ and stops after a few round trips. The engine reports a stop as a `WriteLoopErro
 ## scopeAdapter
 
 ```ts
-declare function scopeAdapter<S extends object, T extends JsonObjectInput>(
-  adapter: StoreAdapter<S>,
-  scope: AdapterScope<S, T>,
-): StoreAdapter<T>;
+declare function scopeAdapter<
+  S extends JsonObjectInput,
+  T extends JsonObjectInput,
+>(adapter: StoreAdapter<S>, scope: AdapterScope<S, T>): StoreAdapter<T>;
 
-interface AdapterScope<S extends object, T extends JsonObjectInput> {
+interface AdapterScope<S extends JsonObjectInput, T extends JsonObjectInput> {
   get: (state: S) => T;
   set: (state: S, slice: T) => S;
 }
@@ -821,8 +833,9 @@ The engine only exchanges plain objects with a backend, so `read` returns a `Jso
 `write` receives objects. `JsonObject` keeps its values `unknown`: they are meant to be JSON, but
 `next` and `previous` may also hold what `JSON.stringify` leaves out or turns into `null`.
 
-`write` takes a `JsonObjectInput`: any object but an array or another iterable, so state typed
-with an `interface` passes as it is, while arrays, `Map`s, `Set`s and primitives fail to compile.
+`write` takes a `JsonObjectInput`: any object but an array, another iterable or a promise, so state
+typed with an `interface` passes as it is, while arrays, `Map`s, `Set`s, promises, other objects
+with a `then` method and primitives fail to compile.
 It is assignable to `JsonObject`, so a backend uses `next` as one without a cast. An interface
 has no index signature, so `read()` converts to one through `unknown`:
 `backend.read() as unknown as State`.

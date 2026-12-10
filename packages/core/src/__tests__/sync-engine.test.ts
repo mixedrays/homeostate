@@ -3099,6 +3099,41 @@ describe("createSyncEngine", () => {
       );
     });
 
+    it.each([
+      [
+        "an array",
+        [{ id: "1" }],
+        "StoreAdapter.getState() must return an object, got array: wrap the array in an object, as { items: [...] }",
+      ],
+      [
+        "a promise",
+        Promise.resolve({ id: "1" }),
+        "StoreAdapter.getState() must return an object, got promise",
+      ],
+    ])(
+      "throws from connect, without writing, when getState() returns %s",
+      (_kind, state, message) => {
+        const backend = createMemoryBackend({ held: 1 });
+        const write = vi.spyOn(backend, "write");
+        const setState = vi.fn();
+        const engine = createSyncEngine({
+          backend,
+          adapter: {
+            // The types rule it out; an untyped or cast store can still return it.
+            getState: () => state as unknown as object,
+            setState,
+            subscribe: () => () => {},
+          },
+        });
+
+        expect(() => engine.connect()).toThrow(new TypeError(message));
+
+        expect(write).not.toHaveBeenCalled();
+        expect(setState).not.toHaveBeenCalled();
+        expect(engine.getStatus().connected).toBe(false);
+      },
+    );
+
     const noObject = new TypeError(
       "CrdtBackend.read() must return a plain object, got null",
     );

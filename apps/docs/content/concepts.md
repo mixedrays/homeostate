@@ -34,13 +34,17 @@ says nothing about the network.
 A `StoreAdapter` reads, replaces and watches the store:
 
 ```ts
-interface StoreAdapter<S extends object> {
+interface StoreAdapter<S extends JsonObjectInput> {
   getState: () => S;
   setState: (state: S) => void;
   subscribe: (onStoreChange: () => void) => Unsubscribe;
   batchWrites?: boolean;
 }
 ```
+
+The state is an object whose top-level keys sync. An array or a promise state fails to compile,
+and `connect()` throws a `TypeError` for one; see
+[Object state](../../../packages/core/docs/sync-engine.md#object-state).
 
 `setState` is called only for changes that come from the backend. The engine ignores store
 notifications raised while it runs, so an adapter needs no echo suppression of its own. What the
@@ -93,6 +97,7 @@ A `CrdtBackend` holds the synced part of the state in a CRDT or any other replic
 
 ```ts
 type JsonObject = Record<string, unknown>;
+// Also rules out promises: `then` may hold anything but a function.
 type JsonObjectInput = { [key: string]: any; [Symbol.iterator]?: never };
 
 interface CrdtBackend {
@@ -105,7 +110,7 @@ interface CrdtBackend {
 
 - `read` returns a plain JSON snapshot, an object that does not alias the backend's internals.
 - `write` makes the backend equal to `next` in one atomic transaction. `next` is any object
-  but an array or another iterable, including state typed with an `interface`. The engine passes
+  but an array, another iterable or a promise, including state typed with an `interface`. The engine passes
   the whole document, with the keys it does not sync as the backend holds them. It also passes
   `previous`, what the backend holds as far as it knows. The supplied backends are built with
   core's `createCrdtBackend`, which diffs the two with `applyChanges`, so a write becomes small

@@ -3,7 +3,11 @@ import {
   type WritableAtom,
   type createStore,
 } from "jotai/vanilla";
-import type { StoreAdapter, Unsubscribe } from "@homeostate/core";
+import type {
+  JsonObjectInput,
+  StoreAdapter,
+  Unsubscribe,
+} from "@homeostate/core";
 import {
   combineAtoms,
   isAtom,
@@ -21,7 +25,7 @@ export type JotaiStore = ReturnType<typeof createStore>;
  */
 export type SyncedAtom<S> = WritableAtom<S, [NoInfer<S>], unknown>;
 
-class JotaiAdapter<S extends object> implements StoreAdapter<S> {
+class JotaiAdapter<S extends JsonObjectInput> implements StoreAdapter<S> {
   private atom: SyncedAtom<S>;
   private store: JotaiStore;
 
@@ -67,7 +71,7 @@ class JotaiAdapter<S extends object> implements StoreAdapter<S> {
  * engine.connect();
  * ```
  */
-export function createJotaiAdapter<S extends object>(
+export function createJotaiAdapter<S extends JsonObjectInput>(
   atom: SyncedAtom<S>,
   store?: JotaiStore,
 ): StoreAdapter<S>;

@@ -1,10 +1,10 @@
 import { untracked, type Injector } from "@angular/core";
 import { getState, watchState, type StateSource } from "@ngrx/signals";
-import type { StoreAdapter } from "@homeostate/core";
+import type { JsonObjectInput, StoreAdapter } from "@homeostate/core";
 
 export interface NgrxSignalsAdapterOptions<
   State extends object,
-  Shared extends object,
+  Shared extends JsonObjectInput,
 > {
   /** Select an immutable, plain-JSON object from the store. */
   select: (state: State) => Shared;
@@ -17,7 +17,7 @@ export interface NgrxSignalsAdapterOptions<
 /** Bridge SignalStore or SignalState through a replaceable state slice. */
 export function createNgrxSignalsAdapter<
   State extends object,
-  Shared extends object,
+  Shared extends JsonObjectInput,
 >(
   store: StateSource<State>,
   options: NgrxSignalsAdapterOptions<State, Shared>,

@@ -1,7 +1,13 @@
 import type { Store, StoreActionMap } from "@tanstack/store";
-import type { StoreAdapter, Unsubscribe } from "@homeostate/core";
+import type {
+  JsonObjectInput,
+  StoreAdapter,
+  Unsubscribe,
+} from "@homeostate/core";
 
-class TanStackStoreAdapter<S extends object> implements StoreAdapter<S> {
+class TanStackStoreAdapter<
+  S extends JsonObjectInput,
+> implements StoreAdapter<S> {
   private store: Store<S, StoreActionMap>;
 
   constructor(store: Store<S, StoreActionMap>) {
@@ -43,7 +49,7 @@ class TanStackStoreAdapter<S extends object> implements StoreAdapter<S> {
  * store.setState((s) => ({ ...s, count: s.count + 1 }));
  * ```
  */
-export function createTanStackStoreAdapter<S extends object>(
+export function createTanStackStoreAdapter<S extends JsonObjectInput>(
   store: Store<S, StoreActionMap>,
 ): StoreAdapter<S> {
   return new TanStackStoreAdapter(store);

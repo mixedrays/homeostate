@@ -8,10 +8,17 @@ import {
   type IStateTreeNode,
   type IType,
 } from "mobx-state-tree";
-import type { StoreAdapter, Unsubscribe } from "@homeostate/core";
+import type {
+  JsonObjectInput,
+  StoreAdapter,
+  Unsubscribe,
+} from "@homeostate/core";
 
 /** A state tree node whose output snapshot is `S` */
-export type SnapshotNode<S> = IStateTreeNode<IType<unknown, S, unknown>>;
+export type SnapshotNode<S> = IStateTreeNode<IType<unknown, S, unknown>> & {
+  // `IStateTreeNode` takes any node, so an array node would pass as one of `JsonObjectInput`.
+  toJSON?: () => S;
+};
 
 /**
  * One problem MST's type check found in a snapshot: the value, and the path to it as `context`,
@@ -47,7 +54,9 @@ export interface MobxStateTreeAdapterOptions {
     | ((errors: SnapshotValidationError[], snapshot: unknown) => void);
 }
 
-class MobxStateTreeAdapter<S extends object> implements StoreAdapter<S> {
+class MobxStateTreeAdapter<
+  S extends JsonObjectInput,
+> implements StoreAdapter<S> {
   private node: SnapshotNode<S>;
   private onInvalidSnapshot: MobxStateTreeAdapterOptions["onInvalidSnapshot"];
 
@@ -126,7 +135,7 @@ class MobxStateTreeAdapter<S extends object> implements StoreAdapter<S> {
  * counter.increment();
  * ```
  */
-export function createMobxStateTreeAdapter<S extends object>(
+export function createMobxStateTreeAdapter<S extends JsonObjectInput>(
   node: SnapshotNode<S>,
   options: MobxStateTreeAdapterOptions = {},
 ): StoreAdapter<S> {

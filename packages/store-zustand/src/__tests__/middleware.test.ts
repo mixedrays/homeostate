@@ -13,7 +13,7 @@ import {
   type MemoryBackend,
 } from "@homeostate/core/testing";
 import type { SyncEngine } from "@homeostate/core";
-import { homeostate } from "../index.js";
+import { createZustandAdapter, homeostate } from "../index.js";
 
 interface CounterState {
   count: number;
@@ -646,5 +646,19 @@ describe("homeostate middleware with persist rehydrating a connected store", () 
     expect(store.homeostate.getStatus().connected).toBe(true);
     expect(room.read()).toEqual({ count: 7 });
     expect(store.getState().count).toBe(7);
+  });
+});
+
+describe("array state", () => {
+  it("is a type error, since only an object's keys can sync", () => {
+    const backend = createMemoryBackend();
+    // Never called: only its type errors matter.
+    const misuse = () => {
+      // @ts-expect-error An array is not an object state; wrap it in one.
+      createZustandAdapter(createStore(() => [{ id: "1" }]));
+      // @ts-expect-error An array is not an object state; wrap it in one.
+      createStore(homeostate(() => [{ id: "1" }], { backend }));
+    };
+    expect(misuse).toBeTypeOf("function");
   });
 });
