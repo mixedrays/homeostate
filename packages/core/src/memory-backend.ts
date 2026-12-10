@@ -1,3 +1,4 @@
+import { toJsonValue } from "./json.js";
 import type {
   CrdtBackend,
   JsonObject,
@@ -15,14 +16,23 @@ export interface MemoryBackend extends CrdtBackend {
 const clone = (value: JsonObjectInput): JsonObject =>
   JSON.parse(JSON.stringify(value));
 
+/** `value` as a CRDT library stores it, with lone surrogates replaced; see `toJsonValue`. */
+const store = (value: JsonObjectInput): JsonObject => {
+  const json = JSON.stringify(value);
+  const copy = JSON.parse(json) as JsonObject;
+  // `JSON.stringify` escapes only lone surrogates as `\ud...`, in lowercase.
+  return json.includes("\\ud") ? (toJsonValue(copy) as JsonObject) : copy;
+};
+
 /**
  * Plain-JSON backend with no replication. It proves the engine has no
- * CRDT-library assumptions and gives tests a fast in-process peer.
+ * CRDT-library assumptions and gives tests a fast in-process peer. Like every CRDT library, it
+ * stores lone surrogates as U+FFFD.
  */
 export const createMemoryBackend = (
   initial: JsonObjectInput = {},
 ): MemoryBackend => {
-  let state = clone(initial);
+  let state = store(initial);
   let revision = 0;
   const listeners = new Set<() => void>();
 
@@ -30,7 +40,7 @@ export const createMemoryBackend = (
     read: () => clone(state),
 
     write: (next) => {
-      state = clone(next);
+      state = store(next);
       revision++;
     },
 
@@ -44,7 +54,7 @@ export const createMemoryBackend = (
     },
 
     receive: (next) => {
-      state = clone(next);
+      state = store(next);
       revision++;
       listeners.forEach((listener) => listener());
     },

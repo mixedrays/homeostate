@@ -572,6 +572,35 @@ disconnected. Its values are the store's own, by identity, and are not turned in
 backend's state after `JSON.parse(JSON.stringify(...))`. Like `connect()`, it throws a
 `TypeError` when `getState()` does not return an object.
 
+Before the engine writes the store's synced state, it replaces each lone surrogate in its strings
+and keys, half of a character such as an emoji left by `slice`, with U+FFFD, as every backend
+stores it; see [toJsonValue](./diffing.md#tojsonvalue). The engine never hears of its own writes,
+so it also gives the store the replaced state through `setState`, and the store holds what every
+peer holds. It warns once in development the first time it replaces one. It replaces them only
+in plain objects and arrays: a `Date` or a class instance in the store stays as it is.
+
+### Which keys a config syncs
+
+`createSyncPredicate(config)` returns the test the engine applies to each top-level entry, in both
+directions: `__proto__` and functions are never synced, then `keys`, `omit` and `filter` decide by
+name, as [`SyncEngineConfig`](#syncengineconfig) describes. Give it the engine's config to tell
+which keys of a store or a backend that engine syncs, including keys only the backend holds, such
+as keys an older or newer peer writes:
+
+```ts
+declare function createSyncPredicate<S extends object>(
+  config: SyncEngineConfig<S>,
+): (key: string, value: unknown) => boolean;
+
+const isSynced = createSyncPredicate({ omit: ["draft"] });
+isSynced("todos", []); // true
+isSynced("draft", ""); // false
+```
+
+The engine also keeps local a backend key the store holds as a function, so judge such a key on
+the store's value. The [simulator](../../tool-simulator/docs/introduction.md#convergence) uses it
+to compare each peer's store only on the keys that peer syncs.
+
 ## StoreAdapter
 
 ```ts

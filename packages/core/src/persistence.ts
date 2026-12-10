@@ -162,8 +162,10 @@ export function createPersistence(
   // Subscribe before loading, so no update made in the meantime is missed.
   const unsubscribe = doc.subscribe((update) => {
     if (stopped) return;
+    // Copy now: the producer may reuse its buffer once this callback returns.
+    const owned = update.slice();
     void enqueue(async () => {
-      await adapter.append(key, update).catch(unstored);
+      await adapter.append(key, owned).catch(unstored);
       if (++appended >= compactAfter || repairDue) await compact();
     });
   });

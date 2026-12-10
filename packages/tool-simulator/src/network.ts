@@ -1,5 +1,6 @@
 import {
   createSyncEngine,
+  createSyncPredicate,
   type CrdtBackend,
   type PersistableDoc,
   type StoreAdapter,
@@ -23,8 +24,10 @@ export interface PeerSetup<S extends object = any> {
   backend: CrdtBackend;
   doc: PersistableDoc;
   /**
-   * Passed to `createSyncEngine`, typed by the adapter's state; its `filter`, `keys` and `omit`
-   * also decide what convergence compares.
+   * Passed to `createSyncEngine`, typed by the adapter's state. Its `filter`, `keys` and `omit`
+   * also decide which keys convergence compares this peer's store on: the keys the peer syncs.
+   * A store that cannot hold a key it syncs, such as a MobX class standing in for an older app
+   * version without a newer key, must list its keys in `keys`.
    */
   config?: NoInfer<SyncEngineConfig<S>>;
   /** Names the peer in convergence errors. Defaults to `peer-<index>`. */
@@ -161,9 +164,10 @@ export interface Network {
   settle: () => Promise<void>;
   stats: () => NetworkStats;
   /**
-   * Where the peers do not agree, one line each: a peer's document against the first peer's,
-   * a peer's store against the first peer's, and a connected peer's store against its own
-   * document. Empty once the peers have converged.
+   * Where the peers do not agree, one line each: a peer's whole document against the first
+   * peer's, a peer's store against the first peer's on the keys both sync, and a connected
+   * peer's store against its own document on the keys it syncs. Empty once the peers have
+   * converged.
    */
   differences: () => string[];
   /**
@@ -203,6 +207,20 @@ const realSetTimeout = globalThis.setTimeout.bind(globalThis);
 /** Lets work a delivery started, such as a store that notifies asynchronously, finish. */
 const yieldToEventLoop = (): Promise<void> =>
   new Promise((resolve) => realSetTimeout(resolve, 0));
+
+type Plain = Record<string, unknown>;
+
+const hasOwn = (object: object, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(object, key);
+
+/** The entries of `state` that `keep` keeps. */
+const only = (
+  state: Plain,
+  keep: (key: string, value: unknown) => boolean,
+): Plain =>
+  Object.fromEntries(
+    Object.entries(state).filter(([key, value]) => keep(key, value)),
+  );
 
 const linkKey = (a: Peer, b: Peer): string =>
   a.index < b.index ? `${a.index}:${b.index}` : `${b.index}:${a.index}`;
@@ -244,6 +262,8 @@ export function createNetwork(options: NetworkOptions = {}): Network {
   /** Whether `advance` or `settle` is delivering, so a document's change is not the test's. */
   let delivering = false;
   const peers: Peer[] = [];
+  /** Each peer's sync rule, by index, as its engine applies it. */
+  const syncRules: ((key: string, value: unknown) => boolean)[] = [];
   const unsubscribers: Unsubscribe[] = [];
   /** Pairs of peers whose link is cut; every other pair is linked. */
   const cut = new Set<string>();
@@ -358,10 +378,20 @@ export function createNetwork(options: NetworkOptions = {}): Network {
     for (const peer of peers) lostKeys?.afterDelivery(peer, now);
   };
 
-  const view = (peer: Peer) => ({
-    store: peer.syncedState(),
-    document: asJson(peer.backend.read()),
-  });
+  const view = (peer: Peer) => {
+    const state = peer.adapter.getState() as Plain;
+    const isSynced = syncRules[peer.index];
+    return {
+      store: peer.syncedState() as Plain,
+      document: asJson(peer.backend.read()) as Plain,
+      /**
+       * Whether the peer syncs `key`, which holds `value` elsewhere. A key its store holds is
+       * judged on the store's value, as the engine keeps a function there local.
+       */
+      syncs: (key: string, value: unknown): boolean =>
+        isSynced(key, hasOwn(state, key) ? state[key] : value),
+    };
+  };
 
   const differences = (): string[] => {
     const lines: string[] = [];
@@ -379,7 +409,7 @@ export function createNetwork(options: NetworkOptions = {}): Network {
         describe(
           `${peer.name}'s store differs from its document`,
           views[i].store,
-          views[i].document,
+          only(views[i].document, views[i].syncs),
         );
     });
     const [first] = peers;
@@ -391,8 +421,8 @@ export function createNetwork(options: NetworkOptions = {}): Network {
       );
       describe(
         `${peers[i].name}'s store differs from ${first.name}'s`,
-        views[i].store,
-        views[0].store,
+        only(views[i].store, views[0].syncs),
+        only(views[0].store, views[i].syncs),
       );
     }
     return lines;
@@ -420,6 +450,7 @@ export function createNetwork(options: NetworkOptions = {}): Network {
         syncedState: () => asJson(engine.getSyncedState()),
       };
       peers.push(peer);
+      syncRules.push(createSyncPredicate<S>(setup.config ?? {}));
       lostKeys?.addPeer(peer, setup.documentKeys);
       unsubscribers.push(
         setup.doc.subscribe((update) => {

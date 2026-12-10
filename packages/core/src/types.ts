@@ -49,7 +49,8 @@ export interface StoreAdapter<S extends JsonObjectInput> {
   getState: () => S;
 
   /**
-   * Replace the store state. Called only for changes coming from the backend; the
+   * Replace the store state. Called for changes coming from the backend, and to give the store
+   * U+FFFD for each lone surrogate in what it wrote, as the backend stores it; the
    * engine ignores store notifications raised while it runs, so the adapter needs no
    * echo suppression of its own. When it returns, the engine compares the store's synced state
    * with what it applied. If they differ, for example because the store normalised a key or
@@ -378,6 +379,9 @@ export interface PersistableDoc {
    * Report every change to the document, local or from a peer, as an update `apply`
    * accepts. Changes made by `apply` itself are not reported, but a change made in response
    * while `apply` runs, such as a sync engine's write, is reported.
+   *
+   * The listener copies the update before it returns, so the document may reuse or mutate the
+   * array, or the buffer behind a subarray, afterwards.
    */
   subscribe: (onUpdate: (update: Uint8Array) => void) => Unsubscribe;
 }
