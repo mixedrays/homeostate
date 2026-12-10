@@ -284,7 +284,7 @@ Delivering every message on its way, and those they lead to, until none are left
 Settling is not `Persistence.flush()`, which waits for storage work.
 
 **Convergence**:
-The state in which every peer's document, every peer's synced state, and each connected peer's store and document agree as JSON. `expectConverged()` throws a `ConvergenceError` otherwise.
+The state in which every peer's whole document, each peer's synced state and the first peer's on the keys both sync, and each connected peer's store and document on the keys it syncs agree as JSON. `expectConverged()` throws a `ConvergenceError` otherwise.
 Convergence does not mean nothing was lost: a peer that seeds before receiving the room's state converges on one of the two values.
 _Avoid_: Consistency
 
