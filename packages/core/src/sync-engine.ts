@@ -208,8 +208,8 @@ declare const queueMicrotask: (callback: () => void) => void;
 
 /**
  * Returns the test the sync engine applies to each top-level entry, in both directions, to tell
- * whether it is synced: never `__proto__` or a function, then `keys` and `omit` by name, then
- * `filter`. Pass the engine's config to tell which keys of a store or a backend that engine
+ * whether it is synced: never `__proto__`, a function or `undefined`, which JSON leaves out, then
+ * `keys` and `omit` by name, then `filter`. Pass the engine's config to tell which keys of a store or a backend that engine
  * syncs, including keys only the backend holds, such as keys an older or newer peer writes.
  *
  * @example
@@ -229,6 +229,7 @@ export function createSyncPredicate<S extends object>(
   return (key, value) =>
     key !== PROTO_KEY &&
     typeof value !== "function" &&
+    value !== undefined &&
     (listed === undefined || listed.has(key)) &&
     !omitted.has(key) &&
     (filter === undefined || filter(key));

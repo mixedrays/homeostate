@@ -69,7 +69,9 @@ A top-level function, such as an action, stays local. Every other value is diffe
 becomes its ISO string, or `null` if it is invalid. Any other object, such as a `Map`, a `Set` or
 a class instance, is stored as a plain object of its own enumerable entries, so a `Map` or `Set`
 becomes `{}`. Object entries holding `undefined`, a function or a symbol are left out, and such
-array items become `null`. `NaN` and infinite numbers become `null` too.
+array items become `null`. `NaN` and infinite numbers become `null` too. A top-level key the store
+holds as `undefined` counts as absent: it stays in the store, an equal remote change leaves the
+store alone, and setting a synced key to `undefined` deletes it from the room.
 
 Peers read what is stored: a `Date` reaches them as its ISO string, not as a `Date`, and the store
 that wrote it reads the string too once it applies a remote change. Keep timestamps in synced

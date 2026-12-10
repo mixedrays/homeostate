@@ -37,7 +37,8 @@ export type JsonObjectInput = {
  * The state must be an object, not an array or a promise: its top-level keys are what syncs. Its
  * values must be plain JSON: objects, arrays, strings, numbers, booleans, and null.
  * A top-level function, such as an action, stays local; other values such as Date, Map, or Set
- * are neither diffed nor synced.
+ * are neither diffed nor synced. A top-level key holding `undefined` is absent, as in JSON: the
+ * engine leaves it in the store, and a store that sets a synced key to `undefined` deletes it.
  */
 export interface StoreAdapter<S extends JsonObjectInput> {
   /**
@@ -345,8 +346,8 @@ export interface SyncEngine {
   getStatus: () => SyncStatus;
   /**
    * The store's synced keys with the values the store holds, connected or not: a new object
-   * holding the keys `keys`, `omit` and `filter` keep, without `__proto__` and functions. Its
-   * values are the store's own, by identity, and are not turned into JSON.
+   * holding the keys `keys`, `omit` and `filter` keep, without `__proto__`, functions and
+   * `undefined` values. Its values are the store's own, by identity, and are not turned into JSON.
    */
   getSyncedState: () => Record<string, unknown>;
   /**
