@@ -43,20 +43,18 @@ state.todos.push({ id: crypto.randomUUID(), title: "Write docs", done: false });
 Mutate the proxy as usual. Remote changes mutate only the paths that differ, so components
 reading unchanged subtrees through `useSnapshot` do not re-render.
 
-A mutation reaches the backend after a microtask, together with every other mutation made before
-it, so one array method such as `splice`, `unshift`, `sort` or `reverse` is written once, as one
-change. A remote change that arrives meanwhile is merged with the waiting mutations, and
-`engine.disconnect()` writes them first. Code and tests that read the backend right after a
-mutation wait for the write first:
+Valtio notifies once per property set, so one array method such as `splice` notifies several
+times. The adapter sets `batchWrites`, so the engine writes once per microtask and each method is
+one change. [Batched writes](https://homeostate.pages.dev/docs/core/sync-engine#batched-writes)
+says how a waiting mutation merges with a remote change, that `disconnect()` writes it, why to
+pass `onError`, and what an adapter you write around this one must keep.
+
+Code and tests that read the backend right after a mutation wait for the write first:
 
 ```ts
 state.todos.splice(0, 1);
 await Promise.resolve(); // the backend now holds the removal
 ```
-
-Pass `onError` to `createSyncEngine`: a write that fails after the microtask has no caller to
-throw to, so without `onError` it is an uncaught error. An adapter you write around this one must
-keep its `batchWrites` flag, or every intermediate state is written again.
 
 ## License
 
