@@ -115,7 +115,6 @@ class MobxStateTreeAdapter<
  *
  * @param node - The tree node to sync; usually the root instance
  * @param options - `onInvalidSnapshot`, for a remote state that does not fit the node's type
- * @returns StoreAdapter instance for the node
  *
  * @example
  * ```typescript

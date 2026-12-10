@@ -1,9 +1,6 @@
 import * as A from "@automerge/automerge";
 import type { PersistableDoc, Unsubscribe } from "@homeostate/core";
-import type { AutomergeHandle } from "./handle.js";
-
-const sameHeads = (a: A.Heads, b: A.Heads): boolean =>
-  a.length === b.length && a.every((hash, i) => hash === b[i]);
+import { sameHeads, type AutomergeHandle } from "./handle.js";
 
 /**
  * Exposes the document behind an AutomergeHandle to `createPersistence`: `encode` saves the

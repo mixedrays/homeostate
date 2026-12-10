@@ -55,7 +55,6 @@ class JotaiAdapter<S extends JsonObjectInput> implements StoreAdapter<S> {
  *
  * @param atom - Writable atom holding the synced state
  * @param store - Jotai store the atom lives in; defaults to the global default store
- * @returns StoreAdapter instance for the atom
  *
  * @example
  * ```typescript
@@ -97,7 +96,6 @@ export function createJotaiAdapter<S extends JsonObjectInput>(
  *
  * @param atoms - Record of writable atoms, keyed by the synced key each one holds
  * @param store - Jotai store the atoms live in; defaults to the global default store
- * @returns StoreAdapter instance for the atoms
  *
  * @example
  * ```typescript

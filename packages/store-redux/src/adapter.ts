@@ -125,7 +125,6 @@ class ReduxAdapter<S extends JsonObjectInput> implements StoreAdapter<S> {
  * @param setStateAction - Action creator for an action that a reducer case answers by
  *   returning the given state as the new root state, as is. Only its `type` is required.
  *   Defaults to {@link replaceState}.
- * @returns StoreAdapter instance for the Redux store
  *
  * @example
  * ```typescript

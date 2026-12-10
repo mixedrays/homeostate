@@ -25,7 +25,6 @@ const getServerStatus = (): SyncStatus => SERVER_STATUS;
  * backend, and it stays true while the sync server is down. Read the provider's own state to show
  * whether the peer is online.
  *
- * @param engine - The sync engine to read
  * @returns The engine's status, or a disconnected one on the server and during hydration
  *
  * @example

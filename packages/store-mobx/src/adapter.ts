@@ -249,7 +249,6 @@ class MobxAdapter<S extends object> implements StoreAdapter<S> {
  *
  * @param store - The MobX store instance, already made observable
  * @param options - `keys` to sync only the fields it lists, or `omit` to keep some fields local
- * @returns StoreAdapter instance for the MobX store
  * @throws TypeError when the keys are passed as an array, the signature before 0.3.0, or when
  * `keys` lists a computed, an action or function, a field MobX does not observe or a key a class
  * store does not have; the message names the key
