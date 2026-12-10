@@ -185,8 +185,8 @@ export class WriteLoopError extends Error {
 declare const queueMicrotask: (callback: () => void) => void;
 
 /**
- * The one test of whether a top-level entry is synced, in both directions: never `__proto__` or a
- * function, then `keys` and `omit` by name, then `filter`.
+ * The one test of whether a top-level entry is synced, in both directions: never `__proto__`, a
+ * function or `undefined`, which JSON leaves out, then `keys` and `omit` by name, then `filter`.
  */
 const syncPredicate = ({
   filter,
@@ -198,6 +198,7 @@ const syncPredicate = ({
   return (key, value) =>
     key !== PROTO_KEY &&
     typeof value !== "function" &&
+    value !== undefined &&
     (listed === undefined || listed.has(key)) &&
     !omitted.has(key) &&
     (filter === undefined || filter(key));

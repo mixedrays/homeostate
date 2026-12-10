@@ -27,7 +27,8 @@ export type JsonObjectInput = {
  *
  * State must be plain JSON: objects, arrays, strings, numbers, booleans, and null.
  * A top-level function, such as an action, stays local; other values such as Date, Map, or Set
- * are neither diffed nor synced.
+ * are neither diffed nor synced. A top-level key holding `undefined` is absent, as in JSON: the
+ * engine leaves it in the store, and a store that sets a synced key to `undefined` deletes it.
  */
 export interface StoreAdapter<S extends object> {
   /**

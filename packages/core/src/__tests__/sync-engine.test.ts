@@ -251,6 +251,51 @@ describe("createSyncEngine", () => {
       expect(setState).not.toHaveBeenCalled();
     });
 
+    it("treats a key holding undefined as absent, keeping it in the store", () => {
+      const backend = createMemoryBackend();
+      const store = createTestStore<{ selected?: string; count: number }>({
+        selected: undefined,
+        count: 1,
+      });
+      const setState = vi.spyOn(store.adapter, "setState");
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+
+      backend.receive({ count: 1 });
+      expect(setState).not.toHaveBeenCalled();
+
+      backend.receive({ count: 2 });
+      expect(store.getState()).toEqual({ count: 2 });
+      expect("selected" in store.getState()).toBe(true);
+    });
+
+    it("takes a remote value for a key the store holds as undefined", () => {
+      const backend = createMemoryBackend();
+      const store = createTestStore<{ selected?: string; count: number }>({
+        selected: undefined,
+        count: 1,
+      });
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+
+      backend.receive({ selected: "a", count: 1 });
+
+      expect(store.getState()).toEqual({ selected: "a", count: 1 });
+    });
+
+    it("deletes a key the store sets to undefined, and restores it with a later value", () => {
+      const backend = createMemoryBackend();
+      const store = createTestStore<{ selected?: string; count: number }>({
+        selected: "a",
+        count: 1,
+      });
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+
+      store.update((s) => ({ ...s, selected: undefined }));
+      expect(backend.read()).toEqual({ count: 1 });
+
+      store.update((s) => ({ ...s, selected: "b" }));
+      expect(backend.read()).toEqual({ selected: "b", count: 1 });
+    });
+
     it("works with deeply frozen store state", () => {
       const backend = createMemoryBackend();
       const store = createTestStore(threeTodos(), deepFreeze);

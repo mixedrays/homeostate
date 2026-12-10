@@ -566,8 +566,8 @@ The status holds only what reaches the engine:
 ### Synced state
 
 `getSyncedState()` returns what the engine would write to the backend now: a new object holding
-the store's keys that `keys`, `omit` and `filter` keep, without `__proto__` and functions. It works while
-disconnected. Its values are the store's own, by identity, and are not turned into JSON, so a
+the store's keys that `keys`, `omit` and `filter` keep, without `__proto__`, functions and
+`undefined` values. It works while disconnected. Its values are the store's own, by identity, and are not turned into JSON, so a
 `Date` stays a `Date`; use it to tell the store's synced keys from its local keys, or compare it with the
 backend's state after `JSON.parse(JSON.stringify(...))`. Like `connect()`, it throws a
 `TypeError` when `getState()` does not return an object.
