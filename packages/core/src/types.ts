@@ -368,6 +368,9 @@ export interface PersistableDoc {
    * Report every change to the document, local or from a peer, as an update `apply`
    * accepts. Changes made by `apply` itself are not reported, but a change made in response
    * while `apply` runs, such as a sync engine's write, is reported.
+   *
+   * The listener copies the update before it returns, so the document may reuse or mutate the
+   * array, or the buffer behind a subarray, afterwards.
    */
   subscribe: (onUpdate: (update: Uint8Array) => void) => Unsubscribe;
 }
