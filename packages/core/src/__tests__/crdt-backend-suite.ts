@@ -77,6 +77,13 @@ const roundTrips: [object, object][] = [
   [{ list: [1, 2, 3] }, { list: [0, 1] }],
   [{ list: [2, 3] }, { list: [1, 2, 3, 4] }],
   [{ list: [1, 2] }, { list: [] }],
+  // List item replaced in place (the list's `set`): by a primitive, an object, an array.
+  [{ list: [1, 2, 3] }, { list: [1, 9, 3] }],
+  [{ list: [1, 2, 3] }, { list: [1, { b: 2 }, 3] }],
+  [
+    { list: [{ a: 1 }, { a: 2 }, { a: 3 }] },
+    { list: [{ a: 1 }, [2], { a: 3 }] },
+  ],
   [
     {
       list: [
