@@ -4,14 +4,13 @@ import type {
   SyncEngineConfig,
   SyncEngineOptions,
   SyncErrorSource,
-  SyncEvent,
-  SyncFailure,
-  SyncStatus,
   Unsubscribe,
 } from "./types.js";
 import { keepIdentity } from "./patching.js";
 import { mergeConcurrent } from "./merge.js";
-import { logError, warnInDevelopment } from "./env.js";
+import { warnInDevelopment } from "./env.js";
+import { createStatusTracker } from "./status.js";
+import { createLoopDetector } from "./write-loop.js";
 import {
   hasOwn,
   isRecord,
@@ -46,16 +45,6 @@ const changedPaths = (
     else if (!resolvedJsonEqual(x, y)) paths.push([...at, key]);
   }
   return paths;
-};
-
-/** The value at `path` in `state` as JSON would store it; `undefined` when it would be left out. */
-const valueAt = (state: Plain, path: string[]): unknown => {
-  let value: unknown = state;
-  for (const key of path) {
-    if (!isRecord(value)) return undefined;
-    value = jsonEntry(value, key);
-  }
-  return value;
 };
 
 /**
@@ -99,8 +88,6 @@ const keptObjects = (
       !changed.has(key) && hasOwn(applied, key) ? applied[key] : patched[key];
   return kept;
 };
-
-const pathId = (path: string[]): string => JSON.stringify(path);
 
 /** Whether `state` holds a function at `key`, such as an action, which stays local. */
 const holdsFunction = (state: object, key: string): boolean =>
@@ -151,57 +138,6 @@ const LONE_SURROGATE_MESSAGE =
   "backend, as every CRDT library stores them. A lone surrogate is half of a character such as " +
   "an emoji, as cutting a string by UTF-16 length with `slice` or `substring` leaves it; cut by " +
   "code point instead, such as with `Array.from(text).slice(0, n).join('')`.";
-
-/** The statuses that hold no failure, shared so that equal fields mean the same object. */
-const DISCONNECTED: SyncStatus = Object.freeze({
-  connected: false,
-  failure: null,
-});
-const CONNECTED: SyncStatus = Object.freeze({
-  connected: true,
-  failure: null,
-});
-
-/**
- * Applies in a row that contradict a path before its write-back stops; see `countContradictions`.
- * Peers appending concurrently to a log whose length another key stores contradicted that key up
- * to 5 times in a row; a loop contradicts it on every apply.
- */
-const LOOP_THRESHOLD = 6;
-
-/** Why the engine stopped writing back `paths`, and what the store must do instead. */
-const loopMessage = (paths: string[][]): string =>
-  `stopped writing back ${paths.map(pathId).join(", ")}: on ${LOOP_THRESHOLD} remote changes in a ` +
-  "row, another peer changed what this store had changed there while a remote change was " +
-  "applied, and this store changed it again, so the peers would keep re-writing each other's " +
-  "changes. The store keeps its values there, which differ from the backend's. What a store " +
-  "changes while a remote change is applied must not change again when the same state is " +
-  "applied twice, and every peer must agree on it.";
-
-/**
- * Reported to `SyncEngineConfig.onError`, with the source `'store'`, when the engine stops
- * writing back paths the store keeps changing while remote changes are applied, so that the
- * peers do not re-write each other's changes forever. What a store changes while a remote change
- * is applied must not change again when the same state is applied a second time, and every peer
- * must agree on it. Its message lists the paths, from the root of the synced state, each as an
- * array of keys. It is reported once for each set of top-level keys that hold those paths. The
- * engine stays connected. See
- * {@link https://homeostate.pages.dev/docs/core/sync-engine#write-loops | Write loops}.
- */
-export class WriteLoopError extends Error {
-  /**
-   * The top-level synced keys holding the paths no longer written back; the store and the
-   * backend hold different values there.
-   */
-  readonly keys: string[];
-
-  /** `paths` defaults to the `keys` themselves. */
-  constructor(keys: string[], paths: string[][] = keys.map((key) => [key])) {
-    super(loopMessage(paths));
-    this.name = "WriteLoopError";
-    this.keys = keys;
-  }
-}
 
 // Declared here so that core needs no DOM or Node types; every browser and Node has it.
 declare const queueMicrotask: (callback: () => void) => void;
@@ -255,7 +191,8 @@ export function createSyncEngine<S extends JsonObjectInput>(
   const { backend, adapter, seed = true, schedule, onError } = options;
   const isSynced = createSyncPredicate<S>(options);
 
-  let connected = false;
+  const status = createStatusTracker();
+  const loops = createLoopDetector();
   let storeUnsubscribe: Unsubscribe | null = null;
   let backendUnsubscribe: Unsubscribe | null = null;
   let applyingRemote = false;
@@ -288,82 +225,10 @@ export function createSyncEngine<S extends JsonObjectInput>(
    * the engine has not written. Any other flush does nothing when called.
    */
   let queuedWrite: (() => void) | null = null;
-  /**
-   * The store's synced state after the last apply that it did not ignore, unless the engine has
-   * handled a local change or disconnected since; `null` when unknown.
-   */
-  let lastApplied: Plain | null = null;
-  /**
-   * Each counted path, by path id, with its count: on how many applies in a row the remote state
-   * held a different value at the path than the store had held after the previous apply, and the
-   * store changed it again. See `countContradictions`.
-   */
-  const contradictions = new Map<string, { path: string[]; count: number }>();
-  /** The loops already reported, by their key lists, so each is reported once. */
-  const reportedLoops = new Map<string, SyncFailure>();
   /** The side whose call threw the error now on its way out of the engine; see `call`. */
   let thrownBy: SyncErrorSource | undefined;
   /** Whether `LONE_SURROGATE_MESSAGE` was warned. */
   let warnedSurrogates = false;
-  /** What `subscribe` was given; kept across reconnects. */
-  const listeners = new Set<(event: SyncEvent) => void>();
-
-  /** The last failure the engine has not recovered from. */
-  let failure: SyncFailure | null = null;
-  /** Whether the apply in progress stopped a write loop, which leaves `failure` standing. */
-  let stoppedLoop = false;
-  /**
-   * A failure that the work in progress recorded and then carried on, such as a stopped write
-   * loop. `emit` sends `'error'` for it after the work's own event.
-   */
-  let untold: SyncFailure | null = null;
-  /** What `getStatus` returned last with a failure. */
-  let failedStatus: SyncStatus | null = null;
-
-  const getStatus = (): SyncStatus => {
-    if (failure === null) return connected ? CONNECTED : DISCONNECTED;
-    if (
-      failedStatus?.failure !== failure ||
-      failedStatus.connected !== connected
-    ) {
-      failedStatus = Object.freeze({ connected, failure });
-    }
-    return failedStatus;
-  };
-
-  /**
-   * Sends `event`, then `'error'` for `untold`, if any. Listeners run inside a notification loop
-   * that may stop at the first throw, as Zustand's does, so what they throw is logged instead.
-   */
-  const emit = (event: SyncEvent): void => {
-    // What the event reports has completed, so the store and the backend agree again, unless the
-    // engine has just stopped writing back keys that differ or the event is the failure itself. A
-    // disconnected engine keeps its failure, to say why it stopped.
-    if (event !== "error" && connected && !stoppedLoop) failure = null;
-    stoppedLoop = false;
-    const recorded = untold;
-    untold = null;
-    for (const listener of [...listeners]) {
-      // A listener that an earlier listener unsubscribed hears nothing more.
-      if (!listeners.has(listener)) continue;
-      try {
-        listener(event);
-      } catch (error) {
-        logError("a sync event listener threw:", error);
-      }
-    }
-    // Only if no listener has cleared or replaced the failure since.
-    if (recorded !== null && failure === recorded) emit("error");
-  };
-
-  /** Keeps `error` as the status's failure, and sends `'error'`. */
-  const recordFailure = (
-    error: unknown,
-    source: SyncErrorSource | undefined,
-  ): void => {
-    failure = { error, source };
-    emit("error");
-  };
 
   /** Runs `run`, a call into the store adapter or the backend, recording `source` if it throws. */
   const call = <T>(source: SyncErrorSource, run: () => T): T => {
@@ -387,7 +252,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
     } catch (error) {
       const source = thrownBy;
       thrownBy = undefined;
-      recordFailure(error, source);
+      status.fail(error, source);
       if (onError === undefined || source === undefined) throw error;
       onError(error, source);
     }
@@ -614,15 +479,10 @@ export function createSyncEngine<S extends JsonObjectInput>(
     const paths = changedPaths(patched, applied).filter(
       ([key]) => hasOwn(applied, key) || hasOwn(synced, key),
     );
-    countContradictions(target, paths);
-    lastApplied = applied;
+    const stopped = loops.observe(target, paths, applied);
     // The backend still holds `held`, which the write-back below, if any, is diffed against.
     recordStoreObjects(held, keptObjects(patched, applied, paths));
     if (paths.length === 0) return;
-    const stopped = paths.filter(
-      (path) =>
-        (contradictions.get(pathId(path))?.count ?? 0) >= LOOP_THRESHOLD,
-    );
     // Writing these would only make the peer change them again, and so on forever. The store
     // keeps its values for them, which differ from the backend's.
     if (stopped.length > 0) reportLoop(stopped);
@@ -645,52 +505,15 @@ export function createSyncEngine<S extends JsonObjectInput>(
    */
   const isStale = (): boolean => !isUnchanged(readRevision());
 
-  /** Starts the loop counts again, as for a local change; see `countContradictions`. */
-  const restartLoopCounts = (): void => {
-    lastApplied = null;
-    contradictions.clear();
-  };
-
   /**
    * Writes `applied`, the store's synced state after an apply that merged a local change into
    * it, and deletes each of the `held` keys it lacks, which the store removed. It is a local
    * change, so the loop counts start again, as for any local change.
    */
   const writeLocalChange = (applied: Plain, held: Iterable<string>): void => {
-    restartLoopCounts();
+    loops.restart();
     const removed = [...new Set(held)].filter((key) => !hasOwn(applied, key));
     writeSynced(applied, removed, isStale());
-  };
-
-  /**
-   * Counts, per path the store changed, applies in a row where `remote` held a different value
-   * than the store held after the previous apply. The rules are in
-   * {@link https://homeostate.pages.dev/docs/core/sync-engine#write-loops | Write loops}.
-   */
-  const countContradictions = (remote: Plain, paths: string[][]): void => {
-    const previous = lastApplied;
-    if (previous === null) {
-      contradictions.clear();
-      return;
-    }
-    const changed = new Set(paths.map(pathId));
-    for (const [id, { path }] of contradictions)
-      if (
-        !changed.has(id) &&
-        !resolvedJsonEqual(valueAt(previous, path), valueAt(remote, path))
-      )
-        contradictions.delete(id);
-    const contradicted = paths.every(
-      (path) =>
-        !resolvedJsonEqual(valueAt(previous, path), valueAt(remote, path)),
-    );
-    for (const path of paths) {
-      const id = pathId(path);
-      const counted = contradictions.get(id);
-      if (!contradicted) contradictions.delete(id);
-      else if (counted !== undefined) counted.count++;
-      else contradictions.set(id, { path, count: 1 });
-    }
   };
 
   /**
@@ -698,21 +521,14 @@ export function createSyncEngine<S extends JsonObjectInput>(
    * to `onError`, or else as a development warning. A new failure gets `'error'` after `'remote'`.
    */
   const reportLoop = (paths: string[][]): void => {
-    const keys = [...new Set(paths.map(([key]) => key))];
-    const id = JSON.stringify([...keys].sort());
-    const reported = reportedLoops.get(id);
-    const loop = reported ?? {
-      error: new WriteLoopError(keys, paths),
-      source: "store",
-    };
-    reportedLoops.set(id, loop);
-    if (failure !== loop) untold = loop;
-    failure = loop;
-    if (reported === undefined) {
-      if (onError !== undefined) onError(loop.error, "store");
-      else warnInDevelopment(loopMessage(paths));
+    const { failure, first } = loops.failureFor(paths);
+    status.recordLoop(failure);
+    if (first) {
+      if (onError !== undefined) onError(failure.error, "store");
+      else warnInDevelopment(failure.error.message);
     }
-    stoppedLoop = true;
+    // Only now, so that an event `onError` causes still clears the failure.
+    status.keepFailure();
   };
 
   const syncToStore = (): void => {
@@ -730,7 +546,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
     const held = readBackend();
     lastSynced = held;
     applyRemote(held, false, merging ? base : undefined);
-    emit("remote");
+    status.emit("remote");
   };
 
   /** Runs the apply deferred by `schedule`, if one is pending, and returns whether it ran. */
@@ -792,7 +608,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
     remoteReads++;
     recordSynced(held, revision);
     applyRemote(held, false, synced);
-    emit("remote");
+    status.emit("remote");
     return true;
   };
 
@@ -800,7 +616,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
     // Unseen remote changes go first, or the write would revert them; the apply writes the
     // merged local change, and keeps an ignoring store's stale state out of the backend.
     if (applyUnseenRemote()) return;
-    restartLoopCounts();
+    loops.restart();
     const synced = readWellFormed(readStore(), lastSynced);
     const removed = [...heldKeys].filter((key) => !hasOwn(synced, key));
     // A change to local keys only leaves every synced value the object the backend holds, and
@@ -809,7 +625,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
     if (removed.length === 0 && holdsAll(lastSynced, synced))
       recordHeldKeys(synced);
     else writeSynced(synced, removed);
-    emit("local");
+    status.emit("local");
   };
 
   /**
@@ -848,9 +664,9 @@ export function createSyncEngine<S extends JsonObjectInput>(
     // A disconnected engine hears no remote change, so it reads the backend again on connect.
     lastSynced = undefined;
     heldKeys = new Set();
-    restartLoopCounts();
-    connected = false;
-    emit("disconnect");
+    loops.restart();
+    status.setConnected(false);
+    status.emit("disconnect");
   };
 
   /**
@@ -882,7 +698,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
 
   return {
     connect: (): void => {
-      if (connected) return;
+      if (status.isConnected()) return;
 
       thrownBy = undefined;
       try {
@@ -897,15 +713,15 @@ export function createSyncEngine<S extends JsonObjectInput>(
         // `disconnect()` cannot reach a subscription made before the throw, so drop it here.
         unsubscribeAll();
         lastSynced = undefined;
-        recordFailure(error, thrownBy);
+        status.fail(error, thrownBy);
         throw error;
       }
-      connected = true;
-      emit("connect");
+      status.setConnected(true);
+      status.emit("connect");
     },
 
     disconnect: (): void => {
-      if (!connected) return;
+      if (!status.isConnected()) return;
 
       // The store keeps what the backend held while connected; the scheduled flush is dropped.
       scheduledFlush = null;
@@ -921,15 +737,10 @@ export function createSyncEngine<S extends JsonObjectInput>(
       }
     },
 
-    getStatus,
+    getStatus: status.get,
 
     getSyncedState: (): Plain => filterState(readStore()),
 
-    subscribe: (listener): Unsubscribe => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: status.subscribe,
   };
 }
