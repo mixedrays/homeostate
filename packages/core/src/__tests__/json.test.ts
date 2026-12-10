@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { jsonEqual, toJsonValue } from "../index.js";
+import { replaceLoneSurrogates } from "../json.js";
 import {
+  cutEmoji,
+  loneSurrogates,
   nonJsonWrites,
   prototypeHijacks,
   prototypeMemberKeys,
@@ -55,6 +58,47 @@ describe("toJsonValue", () => {
     expect(JSON.stringify(result)).toBe('{"a":{"b":1}}');
     expect(prototypeHijacks(result)).toEqual([]);
   });
+});
+
+describe("lone surrogates", () => {
+  it("toJsonValue replaces them with U+FFFD in strings and keys at any depth", () => {
+    expect(toJsonValue(loneSurrogates.next)).toEqual(loneSurrogates.expected);
+    expect(toJsonValue(cutEmoji)).toBe("hi \uFFFD");
+  });
+
+  it("toJsonValue returns well-formed values as they are, supplementary characters included", () => {
+    const value = { name: "hi 🙂", m: { "🙂": ["😀"] } };
+
+    expect(toJsonValue(value)).toBe(value);
+  });
+
+  it("toJsonValue keeps the last value of keys that become equal", () => {
+    expect(toJsonValue({ "\uD800": 1, "\uFFFD": 2, "\uDC00": 3 })).toEqual({
+      "\uFFFD": 3,
+    });
+  });
+
+  it("jsonEqual compares them in strings as U+FFFD", () => {
+    expect(jsonEqual({ s: [cutEmoji] }, { s: ["hi \uFFFD"] })).toBe(true);
+    expect(jsonEqual({ s: cutEmoji }, { s: "hi 🙂" })).toBe(false);
+  });
+
+  it.each([
+    ["hi \uD83D", "hi \uFFFD"],
+    ["\uDE42hi", "\uFFFDhi"],
+    ["\uDE42\uD83D", "\uFFFD\uFFFD"],
+    ["a\uD83D\uD83D\uDE42", "a\uFFFD🙂"],
+    ["hi 🙂", "hi 🙂"],
+    ["", ""],
+  ])(
+    "replaces them in %j without toWellFormed, as toWellFormed does",
+    (value, expected) => {
+      expect(replaceLoneSurrogates(value)).toBe(expected);
+      expect(
+        (value as unknown as { toWellFormed: () => string }).toWellFormed(),
+      ).toBe(expected);
+    },
+  );
 });
 
 describe("jsonEqual", () => {
