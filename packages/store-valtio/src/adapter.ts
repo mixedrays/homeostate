@@ -34,13 +34,10 @@ class ValtioAdapter<S extends JsonObjectInput> implements StoreAdapter<S> {
 }
 
 /**
- * Creates a Valtio-specific store adapter that bridges a Valtio proxy with the sync engine.
- * Remote changes are applied by mutating only the paths that differ, so unchanged
- * subtrees keep their proxy identity and fine-grained subscribers stay quiet.
- *
- * A mutation reaches the backend after a microtask, together with the other mutations made
- * before it, so that one array method such as `splice` is written once, as one change; see
- * `StoreAdapter.batchWrites`. `disconnect()` writes a mutation still waiting.
+ * Creates a store adapter for a Valtio proxy. Remote changes mutate only the paths that differ, so
+ * unchanged subtrees keep their proxy identity, and a mutation reaches the backend a microtask
+ * later, with the others made before it. See
+ * {@link https://homeostate.pages.dev/docs/store-valtio/introduction#when-mutations-are-written | When mutations are written}.
  *
  * @param state - The Valtio proxy object
  *
