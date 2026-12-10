@@ -48,17 +48,15 @@ export interface YjsBackend extends CrdtBackend {
  */
 const isRemoved = (map: Y.Map<unknown>): boolean => map._item?.deleted === true;
 
-const removedError = (): Error =>
-  new Error(
-    "The synced Y.Map was removed from its document, as when a peer replaces it with a new map",
-  );
-
 /**
  * Throws once `map` is removed. A removed map reads as empty and takes writes no peer sees, so
  * the engine would take a read for a remote change that deleted every key.
  */
 const assertPresent = (map: Y.Map<unknown>): void => {
-  if (isRemoved(map)) throw removedError();
+  if (isRemoved(map))
+    throw new Error(
+      "The synced Y.Map was removed from its document, as when a peer replaces it with a new map",
+    );
 };
 
 /** A synced map's changes. */
