@@ -47,8 +47,7 @@ handle.subscribe(({ doc, local }) => {
 onMessage((change) => handle.update((doc) => A.applyChanges(doc, [change])[0]));
 ```
 
-`adapter` is the [store adapter](/docs/concepts#store-adapters) through which the engine reads,
-replaces and watches your store. Your state manager's `store-*` package creates it, such as
+`adapter` is your state manager's [store adapter](/docs/concepts#store-adapters), such as
 `createZustandAdapter(useStore)` from
 [`@homeostate/store-zustand`](../../store-zustand/docs/introduction.md);
 [Packages](/docs/packages#store-adapters) lists one for each state manager.
@@ -67,8 +66,8 @@ with those three can hold the document in place of a handle.
 The engine picks up every change that did not come through its own write, imports and local
 edits alike.
 
-`undefined` and functions are not JSON, so the backend leaves out object entries holding
-either and stores such array items as `null`, as `JSON.stringify` does.
+Values are stored as `JSON.stringify` stores them; see
+[what synced state may hold](/docs/concepts#store-adapters).
 
 A snapshot from `read()` is yours: changing it changes neither the document nor a later
 `read()`. The backend keeps its own copy, so a read copies only what changed in the document.
@@ -161,8 +160,7 @@ keeps the room's values, as with Yjs and Loro.
 
 ## Strings and text
 
-Strings are `ImmutableString` values by default, so two peers changing an id, a status or a
-timestamp at once keep one of the two values. Pass `text` to store chosen strings as Automerge
+Strings are `ImmutableString` values by default. Pass `text` to store chosen strings as Automerge
 text, whose concurrent edits merge character by character:
 
 ```ts
@@ -171,11 +169,10 @@ const backend = createAutomergeBackend(handle, "shared", {
 });
 ```
 
-`text` receives the path from the synced key, such as `["todos", 0, "title"]`. `read()`
-returns plain strings either way, `ImmutableString`s included. Give every backend writing to
-the document the same policy. A string held as the other kind, such as text written by an
-earlier release, reads as usual and is stored as the configured kind when it next changes. See
-[Strings and text](/docs/concepts#strings-and-text).
+`text` receives the path from the synced key, such as `["todos", 0, "title"]`, and `read()` returns
+plain strings, `ImmutableString`s included. [Strings and text](/docs/concepts#strings-and-text)
+says why every backend writing to the document needs the same policy, and how a string held as the
+other kind is read and stored.
 
 ## Numbers
 

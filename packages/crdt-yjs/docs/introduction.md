@@ -32,8 +32,7 @@ const engine = createSyncEngine({
 engine.connect();
 ```
 
-`adapter` is the [store adapter](/docs/concepts#store-adapters) through which the engine reads,
-replaces and watches your store. Your state manager's `store-*` package creates it, such as
+`adapter` is your state manager's [store adapter](/docs/concepts#store-adapters), such as
 `createZustandAdapter(useStore)` from
 [`@homeostate/store-zustand`](../../store-zustand/docs/introduction.md);
 [Packages](/docs/packages#store-adapters) lists one for each state manager.
@@ -41,8 +40,8 @@ replaces and watches your store. Your state manager's `store-*` package creates 
 The synced state lives in `doc.getMap("shared")`. Attach any Yjs provider, such as
 [y-websocket](https://github.com/yjs/y-websocket), to `doc` for replication.
 
-`undefined` and functions are not JSON, so the backend leaves out object entries holding
-either and stores such array items as `null`, as `JSON.stringify` does.
+Values are stored as `JSON.stringify` stores them; see
+[what synced state may hold](/docs/concepts#store-adapters).
 
 ## Map and origin
 
@@ -111,8 +110,7 @@ joining peer receives grow with every edit, undo and redo.
 
 ## Strings and text
 
-Strings are plain values by default, so two peers changing an id, a status or a timestamp at
-once keep one of the two values. Pass `text` to store chosen strings as `Y.Text`, whose
+Strings are plain values by default. Pass `text` to store chosen strings as `Y.Text`, whose
 concurrent edits merge character by character:
 
 ```ts
@@ -121,11 +119,9 @@ const backend = createYjsBackend(doc, "shared", {
 });
 ```
 
-`text` receives the path from the synced map, such as `["todos", 0, "title"]`. `read()`
-returns plain strings either way. Give every backend writing to the document the same policy.
-A string held as the other kind, such as a `Y.Text` written by an earlier release, reads as
-usual and is stored as the configured kind when it next changes. See
-[Strings and text](/docs/concepts#strings-and-text).
+`text` receives the path from the synced map, such as `["todos", 0, "title"]`. [Strings and
+text](/docs/concepts#strings-and-text) says what `read()` returns, why every backend writing to the
+document needs the same policy, and how a string held as the other kind is read and stored.
 
 ## Updates out of order
 
