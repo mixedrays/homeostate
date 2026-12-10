@@ -526,7 +526,7 @@ const unsubscribe = engine.subscribe(() => {
 > The status describes the engine and says nothing about the network. `connected` means the engine
 > is done reconciling and subscribed to the store and the backend, and it stays `true` while the
 > provider is offline or the sync server is down. Read the provider's own state to show whether a
-> peer is online.
+> peer is online or the room's state has arrived.
 
 | Field       | Value                                                                                                                                      |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
