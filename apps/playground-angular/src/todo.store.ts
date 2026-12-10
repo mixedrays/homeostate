@@ -17,21 +17,16 @@ import {
   createInitialTodoState,
   filterTodos,
   isTodoTitle,
+  readSyncStatus,
   SYNC_MAP_NAME,
+  watchSyncStatus,
+  type SyncStatus,
   type FilterStatus,
 } from "@homeostate/playground/shared";
 import type { DevtoolsSource } from "@homeostate/tool-devtools/mount";
-import type { WebsocketProvider } from "y-websocket";
 import { PLAYGROUND_CONFIG } from "./config";
 
-export type SyncStatus =
-  "connecting" | "connected" | "synced" | "unreachable" | "offline";
-
-function readStatus(provider: WebsocketProvider): SyncStatus {
-  if (!provider.shouldConnect) return "offline";
-  if (provider.wsconnected) return provider.synced ? "synced" : "connected";
-  return provider.wsconnecting ? "connecting" : "unreachable";
-}
+export type { SyncStatus };
 
 export const TodoStore = signalStore(
   withState(() => ({ shared: createInitialTodoState() })),
@@ -61,7 +56,7 @@ export const TodoStore = signalStore(
       _connection: connection,
       _engine: engine,
       devtoolsSource,
-      status: signal(readStatus(connection.wsProvider)),
+      status: signal(readSyncStatus(connection.wsProvider)),
     };
   }),
   withComputed(({ shared }) => ({
@@ -128,7 +123,7 @@ export const TodoStore = signalStore(
       const provider = store._connection.wsProvider;
       if (provider.shouldConnect) provider.disconnect();
       else provider.connect();
-      store.status.set(readStatus(provider));
+      store.status.set(readSyncStatus(provider));
     },
   })),
   withHooks((store) => {
@@ -137,19 +132,13 @@ export const TodoStore = signalStore(
       onInit() {
         const { ydoc, wsProvider } = store._connection;
         const engine = store._engine;
-        const updateStatus = () => store.status.set(readStatus(wsProvider));
-        wsProvider.on("status", updateStatus);
-        wsProvider.on("sync", updateStatus);
-        wsProvider.on("connection-close", updateStatus);
-        wsProvider.on("connection-error", updateStatus);
+        const stopWatching = watchSyncStatus(wsProvider, (status) =>
+          store.status.set(status),
+        );
         engine.connect();
-        updateStatus();
         destroyRef.onDestroy(() => {
           engine.disconnect();
-          wsProvider.off("status", updateStatus);
-          wsProvider.off("sync", updateStatus);
-          wsProvider.off("connection-close", updateStatus);
-          wsProvider.off("connection-error", updateStatus);
+          stopWatching();
           wsProvider.destroy();
           ydoc.destroy();
         });

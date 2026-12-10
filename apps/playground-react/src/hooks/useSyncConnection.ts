@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import type { WebsocketProvider } from "y-websocket";
+import {
+  readSyncStatus,
+  watchSyncStatus,
+  type SyncStatus,
+} from "@homeostate/playground/shared";
 
-export type SyncStatus =
-  "connecting" | "connected" | "synced" | "unreachable" | "offline";
+export type { SyncStatus };
 
 export interface SyncConnection {
   status: SyncStatus;
@@ -11,29 +15,10 @@ export interface SyncConnection {
   toggle: () => void;
 }
 
-function readStatus(provider: WebsocketProvider): SyncStatus {
-  if (!provider.shouldConnect) return "offline";
-  if (provider.wsconnected) return provider.synced ? "synced" : "connected";
-  return provider.wsconnecting ? "connecting" : "unreachable";
-}
-
 export function useSyncConnection(provider: WebsocketProvider): SyncConnection {
-  const [status, setStatus] = useState(() => readStatus(provider));
+  const [status, setStatus] = useState(() => readSyncStatus(provider));
 
-  useEffect(() => {
-    const update = () => setStatus(readStatus(provider));
-    update();
-    provider.on("status", update);
-    provider.on("sync", update);
-    provider.on("connection-close", update);
-    provider.on("connection-error", update);
-    return () => {
-      provider.off("status", update);
-      provider.off("sync", update);
-      provider.off("connection-close", update);
-      provider.off("connection-error", update);
-    };
-  }, [provider]);
+  useEffect(() => watchSyncStatus(provider, setStatus), [provider]);
 
   const setOnline = useCallback(
     (online: boolean) => {
@@ -43,7 +28,7 @@ export function useSyncConnection(provider: WebsocketProvider): SyncConnection {
       } else {
         provider.disconnect();
       }
-      setStatus(readStatus(provider));
+      setStatus(readSyncStatus(provider));
     },
     [provider],
   );

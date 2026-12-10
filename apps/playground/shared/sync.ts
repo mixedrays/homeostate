@@ -96,3 +96,57 @@ export function connectSharedDoc(serverUrl: string, room = TODO_ROOM) {
   const wsProvider = new WebsocketProvider(serverUrl, room, wire);
   return { ydoc, wsProvider, persistence, network };
 }
+
+export type SyncStatus =
+  "connecting" | "connected" | "synced" | "unreachable" | "offline";
+
+type StatusProvider = Pick<
+  WebsocketProvider,
+  | "shouldConnect"
+  | "wsconnected"
+  | "wsconnecting"
+  | "synced"
+  | "wsUnsuccessfulReconnects"
+>;
+
+/**
+ * y-websocket resets `wsconnecting` only after emitting `connection-close`, and counts the
+ * failed attempt after it too. Once an attempt has failed, the status stays "unreachable" until
+ * a connection opens, instead of flipping to "connecting" on every retry.
+ */
+export function readSyncStatus(provider: StatusProvider): SyncStatus {
+  if (!provider.shouldConnect) return "offline";
+  if (provider.wsconnected) return provider.synced ? "synced" : "connected";
+  if (provider.wsUnsuccessfulReconnects > 0) return "unreachable";
+  return provider.wsconnecting ? "connecting" : "unreachable";
+}
+
+/**
+ * Reports the provider's status now and on every change, returning an unsubscribe function.
+ * Close and error events are read again in a microtask, after y-websocket has updated its flags.
+ */
+export function watchSyncStatus(
+  provider: WebsocketProvider,
+  onChange: (status: SyncStatus) => void,
+): () => void {
+  let active = true;
+  const update = () => onChange(readSyncStatus(provider));
+  const updateSettled = () => {
+    update();
+    queueMicrotask(() => {
+      if (active) update();
+    });
+  };
+  const events = [
+    ["status", update],
+    ["sync", update],
+    ["connection-close", updateSettled],
+    ["connection-error", updateSettled],
+  ] as const;
+  for (const [event, listener] of events) provider.on(event, listener);
+  update();
+  return () => {
+    active = false;
+    for (const [event, listener] of events) provider.off(event, listener);
+  };
+}
