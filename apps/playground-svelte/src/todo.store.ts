@@ -8,15 +8,16 @@ import {
   createInitialTodoState,
   filterTodos,
   isTodoTitle,
+  readSyncStatus,
   SYNC_MAP_NAME,
+  watchSyncStatus,
+  type SyncStatus,
   type FilterStatus,
   type TodoState,
 } from "@homeostate/playground/shared";
 import type { DevtoolsSource } from "@homeostate/tool-devtools/mount";
-import type { WebsocketProvider } from "y-websocket";
 
-export type SyncStatus =
-  "connecting" | "connected" | "synced" | "unreachable" | "offline";
+export type { SyncStatus };
 
 type TodoActions = {
   addTodo: (title: string) => void;
@@ -26,12 +27,6 @@ type TodoActions = {
   setSearchTerm: (term: string) => void;
   setFilterStatus: (status: FilterStatus) => void;
 };
-
-function readStatus(provider: WebsocketProvider): SyncStatus {
-  if (!provider.shouldConnect) return "offline";
-  if (provider.wsconnected) return provider.synced ? "synced" : "connected";
-  return provider.wsconnecting ? "connecting" : "unreachable";
-}
 
 /**
  * A todo store synced into the shared room. The caller owns it and must call `destroy`
@@ -107,14 +102,9 @@ export function createTodoStore(syncServerUrl: string) {
     network,
   };
 
-  const status = createAtom<SyncStatus>(readStatus(wsProvider));
-  const updateStatus = () => status.set(readStatus(wsProvider));
-  wsProvider.on("status", updateStatus);
-  wsProvider.on("sync", updateStatus);
-  wsProvider.on("connection-close", updateStatus);
-  wsProvider.on("connection-error", updateStatus);
+  const status = createAtom<SyncStatus>(readSyncStatus(wsProvider));
+  const stopWatching = watchSyncStatus(wsProvider, (next) => status.set(next));
   engine.connect();
-  updateStatus();
 
   return {
     store,
@@ -125,14 +115,11 @@ export function createTodoStore(syncServerUrl: string) {
     toggleConnection() {
       if (wsProvider.shouldConnect) wsProvider.disconnect();
       else wsProvider.connect();
-      updateStatus();
+      status.set(readSyncStatus(wsProvider));
     },
     destroy() {
       engine.disconnect();
-      wsProvider.off("status", updateStatus);
-      wsProvider.off("sync", updateStatus);
-      wsProvider.off("connection-close", updateStatus);
-      wsProvider.off("connection-error", updateStatus);
+      stopWatching();
       wsProvider.destroy();
       ydoc.destroy();
     },

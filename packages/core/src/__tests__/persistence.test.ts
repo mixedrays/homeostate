@@ -1001,6 +1001,128 @@ describe("createPersistence", () => {
       consoleError.mockRestore();
     }
   });
+
+  describe("update buffer ownership", () => {
+    const emitting = () => {
+      let emit!: (update: Uint8Array) => void;
+      const doc: PersistableDoc = {
+        encode: () => new Uint8Array(),
+        apply: () => {},
+        subscribe: (listener) => {
+          emit = listener;
+          return () => {};
+        },
+      };
+      return { doc, emit: (update: Uint8Array) => emit(update) };
+    };
+    const lastStored = async (
+      adapter: PersistenceAdapter,
+      count: number,
+    ): Promise<number[][]> =>
+      (await adapter.load("room")).updates.slice(-count).map((u) => [...u]);
+
+    it("stores the bytes emitted despite an immediate producer mutation", async () => {
+      const { doc, emit } = emitting();
+      const storage = createMemoryPersistenceAdapter();
+      const persistence = createPersistence(doc, storage, { key: "room" });
+      await persistence.flush();
+      const update = new Uint8Array([1]);
+      emit(update);
+      update[0] = 9;
+      await persistence.destroy();
+
+      expect(await lastStored(storage, 1)).toEqual([[1]]);
+    });
+
+    it("stores only the viewed bytes of a subarray, whatever the backing buffer does next", async () => {
+      const { doc, emit } = emitting();
+      const storage = createMemoryPersistenceAdapter();
+      const persistence = createPersistence(doc, storage, { key: "room" });
+      await persistence.flush();
+      const backing = new Uint8Array([0, 1, 2, 3, 0]);
+      emit(backing.subarray(1, 4));
+      backing.fill(9);
+      await persistence.destroy();
+
+      expect(await lastStored(storage, 1)).toEqual([[1, 2, 3]]);
+    });
+
+    it("keeps the distinct contents of rapid updates sharing one buffer", async () => {
+      const { doc, emit } = emitting();
+      const storage = createMemoryPersistenceAdapter();
+      const persistence = createPersistence(doc, storage, {
+        key: "room",
+        compactAfter: 100,
+      });
+      await persistence.flush();
+      const shared = new Uint8Array(1);
+      for (const value of [1, 2, 3]) {
+        shared[0] = value;
+        emit(shared);
+      }
+      shared[0] = 9;
+      await persistence.destroy();
+
+      expect(await lastStored(storage, 3)).toEqual([[1], [2], [3]]);
+    });
+
+    it("hands a delayed append the owned copy", async () => {
+      const { doc, emit } = emitting();
+      const memory = createMemoryPersistenceAdapter();
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const received: number[][] = [];
+      const storage: PersistenceAdapter = {
+        ...memory,
+        append: async (key, update) => {
+          await gate;
+          received.push([...update]);
+          await memory.append(key, update);
+        },
+      };
+      const persistence = createPersistence(doc, storage, {
+        key: "room",
+        compactAfter: 100,
+      });
+      await persistence.whenLoaded;
+      const update = new Uint8Array([1]);
+      emit(update);
+      update[0] = 9;
+      release();
+      await persistence.destroy();
+
+      expect(received).toContainEqual([1]);
+      expect(received).not.toContainEqual([9]);
+    });
+
+    it("hands a retried append the owned copy", async () => {
+      const { doc, emit } = emitting();
+      const memory = createMemoryPersistenceAdapter();
+      const received: number[][] = [];
+      let failures = 1;
+      const storage: PersistenceAdapter = {
+        ...memory,
+        append: async (key, update) => {
+          received.push([...update]);
+          if (failures-- > 0) throw new Error("append failed");
+          await memory.append(key, update);
+        },
+      };
+      const persistence = createPersistence(doc, storage, {
+        key: "room",
+        onError: () => {},
+      });
+      await persistence.flush();
+      const update = new Uint8Array([1]);
+      emit(update);
+      update[0] = 9;
+      await persistence.destroy().catch(() => {});
+
+      expect(received).not.toContainEqual([9]);
+    });
+  });
 });
 
 const shared = { adapter: createMemoryPersistenceAdapter() };

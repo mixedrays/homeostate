@@ -10,37 +10,48 @@ export type Unsubscribe = () => void;
 export type JsonObject = Record<string, unknown>;
 
 /**
- * Any object but an array or another iterable, which is what a caller may pass where a backend
- * takes state, such as `CrdtBackend.write`. Unlike `JsonObject`, it accepts state typed with an
- * `interface`, which has no index signature; arrays, `Map`s, `Set`s and primitives fail to
- * compile. It is assignable to `JsonObject`, so a backend uses it as one without a cast.
+ * Any object but an array, another iterable or a promise, which is what a store's state must be
+ * and what a caller may pass where a backend takes state, such as `CrdtBackend.write`. Unlike
+ * `JsonObject`, it accepts state typed with an `interface`, which has no index signature; arrays,
+ * `Map`s, `Set`s, promises, other objects with a `then` method and primitives fail to compile. It
+ * is assignable to `JsonObject`, so a backend uses it as one without a cast.
  */
 export type JsonObjectInput = {
   // An interface is assignable to an index signature only when its values are `any`.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   [key: string]: any;
   [Symbol.iterator]?: never;
+  // Anything but a function, so a `then` key may hold data.
+  then?:
+    | string
+    | number
+    | boolean
+    | null
+    | readonly unknown[]
+    | (JsonObjectInput & { call?: never });
 };
 
 /**
  * Connects a state manager, such as Zustand, Redux or MobX, to the sync engine.
  *
- * State must be plain JSON: objects, arrays, strings, numbers, booleans, and null.
+ * The state must be an object, not an array or a promise: its top-level keys are what syncs. Its
+ * values must be plain JSON: objects, arrays, strings, numbers, booleans, and null.
  * A top-level function, such as an action, stays local; other values such as Date, Map, or Set
  * are neither diffed nor synced. A top-level key holding `undefined` is absent, as in JSON: the
  * engine leaves it in the store, and a store that sets a synced key to `undefined` deletes it.
  */
-export interface StoreAdapter<S extends object> {
+export interface StoreAdapter<S extends JsonObjectInput> {
   /**
    * Get the current state from the store, as an object; the engine throws a `TypeError` for
-   * anything else. Its synced part must change immutably, with a new object for every container
-   * that changes: the engine diffs each write against the state it last wrote, so a container
-   * changed in place looks unchanged and is not written.
+   * anything else, an array or a promise included. Its synced part must change immutably, with a
+   * new object for every container that changes: the engine diffs each write against the state
+   * it last wrote, so a container changed in place looks unchanged and is not written.
    */
   getState: () => S;
 
   /**
-   * Replace the store state. Called only for changes coming from the backend; the
+   * Replace the store state. Called for changes coming from the backend, and to give the store
+   * U+FFFD for each lone surrogate in what it wrote, as the backend stores it; the
    * engine ignores store notifications raised while it runs, so the adapter needs no
    * echo suppression of its own. When it returns, the engine compares the store's synced state
    * with what it applied. If they differ, for example because the store normalised a key or
@@ -160,7 +171,7 @@ export interface CrdtBackend {
  * or makes it a function. A key the backend holds that the store does not sync, or cannot hold,
  * stays as it is, so peers on different app versions can share a room.
  */
-export type SyncEngineConfig<S extends object = JsonObject> = {
+export type SyncEngineConfig<S extends JsonObjectInput = JsonObject> = {
   /**
    * Decides by name whether a top-level key is synced: return true to sync it. Without it, every
    * key that `keys` and `omit` allow is synced. It is called only for those keys, including keys
@@ -224,7 +235,7 @@ export type SyncEngineConfig<S extends object = JsonObject> = {
  * The options `createSyncEngine` takes: the backend, the store adapter and the sync engine's
  * config. `S` is the store's state, which `createSyncEngine` takes from `adapter`.
  */
-export type SyncEngineOptions<S extends object = JsonObject> =
+export type SyncEngineOptions<S extends JsonObjectInput = JsonObject> =
   SyncEngineConfig<S> & {
     backend: CrdtBackend;
     adapter: StoreAdapter<S>;
@@ -236,7 +247,7 @@ export type SyncEngineOptions<S extends object = JsonObject> =
  * package, such as the Zustand `homeostate` middleware, that creates the store adapter and the
  * sync engine for one store; each helper adds options of its own to these.
  */
-export type SetupOptions<S extends object = JsonObject> =
+export type SetupOptions<S extends JsonObjectInput = JsonObject> =
   SyncEngineConfig<S> & {
     backend: CrdtBackend;
     /**
@@ -335,8 +346,8 @@ export interface SyncEngine {
   getStatus: () => SyncStatus;
   /**
    * The store's synced keys with the values the store holds, connected or not: a new object
-   * holding the keys `keys`, `omit` and `filter` keep, without `__proto__` and functions. Its
-   * values are the store's own, by identity, and are not turned into JSON.
+   * holding the keys `keys`, `omit` and `filter` keep, without `__proto__`, functions and
+   * `undefined` values. Its values are the store's own, by identity, and are not turned into JSON.
    */
   getSyncedState: () => Record<string, unknown>;
   /**
@@ -369,6 +380,9 @@ export interface PersistableDoc {
    * Report every change to the document, local or from a peer, as an update `apply`
    * accepts. Changes made by `apply` itself are not reported, but a change made in response
    * while `apply` runs, such as a sync engine's write, is reported.
+   *
+   * The listener copies the update before it returns, so the document may reuse or mutate the
+   * array, or the buffer behind a subarray, afterwards.
    */
   subscribe: (onUpdate: (update: Uint8Array) => void) => Unsubscribe;
 }

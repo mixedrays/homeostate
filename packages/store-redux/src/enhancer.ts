@@ -2,6 +2,7 @@ import type { StoreEnhancer } from "redux";
 import {
   createSyncEngine,
   type JsonObject,
+  type JsonObjectInput,
   type SetupOptions,
   type SyncEngine,
 } from "@homeostate/core";
@@ -15,7 +16,8 @@ import {
  * The `homeostate` enhancer's options for a store whose root state is `S`: the backend, the
  * connect mode and the engine's config, whose `filter`, `keys` and `omit` are typed by `S`.
  */
-export type HomeostateOptions<S extends object = JsonObject> = SetupOptions<S>;
+export type HomeostateOptions<S extends JsonObjectInput = JsonObject> =
+  SetupOptions<S>;
 
 /**
  * Redux store enhancer that mirrors the store into a CRDT backend for peer-to-peer
@@ -55,7 +57,7 @@ export type HomeostateOptions<S extends object = JsonObject> = SetupOptions<S>;
  * });
  * ```
  */
-export function homeostate<S extends object = JsonObject>(
+export function homeostate<S extends JsonObjectInput = JsonObject>(
   options: HomeostateOptions<S>,
 ): StoreEnhancer<{ homeostate: SyncEngine }> {
   const { backend, connect = "auto", ...config } = options;

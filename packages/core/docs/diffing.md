@@ -12,6 +12,7 @@ turn a JSON snapshot into small edits that keep unchanged containers in place.
 ## getChanges
 
 ```ts
+// Also rules out promises: `then` may hold anything but a function.
 type JsonObjectInput = { [key: string]: any; [Symbol.iterator]?: never };
 type TextPolicy = (path: readonly (string | number)[]) => boolean;
 
@@ -218,8 +219,10 @@ ISO string, or `null` if it is invalid. Any other object, such as a `Map`, a `Se
 instance, becomes a plain object of its own enumerable entries, so a `Map` or `Set` becomes `{}`.
 Object entries holding `undefined`, a function or a symbol are left out; array items holding
 them, and holes, become `null`, and so do `NaN` and infinite numbers; own `__proto__` keys are
-dropped. Only the containers on a path to a changed value are copied, and a value that is
-already JSON is returned as is.
+dropped. Unlike `JSON.stringify`, it replaces each lone surrogate in a string or key, half of a
+character such as an emoji, with U+FFFD, as every CRDT library stores or sends it; a renamed key
+that equals another one keeps the later value. Only the containers on a path to a changed value
+are copied, and a value that is already JSON is returned as is.
 
 `getChanges` with `json: true` applies the same rule to both sides as it diffs, and passes only
 the values its changes carry through `toJsonValue`. CRDT libraries reject `undefined`, functions
@@ -254,6 +257,7 @@ Returns whether `a` and `b` are equal as `JSON.stringify` would store them; see
 equals its ISO string; any other object compares as a record of its own enumerable entries, so
 a `Map` or `Set` equals `{}`. Object entries holding `undefined`, a function or a symbol are
 absent; array items holding them, and holes, equal `null`, and so do `NaN` and infinite numbers.
+A string holding a lone surrogate equals the one with U+FFFD in its place; keys compare as they are.
 Values that are the same object are equal without a `toJSON` call. Records compare their own
 keys only, so a key named after an `Object.prototype` member, such as `constructor` or
 `toString`, is never found on an object that lacks it, and `__proto__` keys are ignored on both

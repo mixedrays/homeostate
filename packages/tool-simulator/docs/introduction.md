@@ -59,15 +59,15 @@ document as binary updates, from the CRDT package's `createYjsPersistable`,
 `createLoroPersistable` or `createAutomergePersistable`. That is what the network carries, so
 the simulator works with any backend that has one.
 
-| `addPeer` option | Default    | Description                                                                                |
-| ---------------- | ---------- | ------------------------------------------------------------------------------------------ |
-| `adapter`        |            | The store                                                                                  |
-| `backend`        |            | The backend the engine syncs the store through                                             |
-| `doc`            |            | The backend's document as binary updates                                                   |
-| `config`         |            | Passed to `createSyncEngine`; its `filter`, `keys` and `omit` also decide what is compared |
-| `name`           | `peer-<n>` | Names the peer in errors                                                                   |
-| `connect`        | `true`     | Whether to connect the engine as the peer joins                                            |
-| `documentKeys`   |            | The document's own top-level keys, for the [lost key check](#lost-keys)                    |
+| `addPeer` option | Default    | Description                                                                                                   |
+| ---------------- | ---------- | ------------------------------------------------------------------------------------------------------------- |
+| `adapter`        |            | The store                                                                                                     |
+| `backend`        |            | The backend the engine syncs the store through                                                                |
+| `doc`            |            | The backend's document as binary updates                                                                      |
+| `config`         |            | Passed to `createSyncEngine`; its `filter`, `keys` and `omit` also decide which keys [converge](#convergence) |
+| `name`           | `peer-<n>` | Names the peer in errors                                                                                      |
+| `connect`        | `true`     | Whether to connect the engine as the peer joins                                                               |
+| `documentKeys`   |            | The document's own top-level keys, for the [lost key check](#lost-keys)                                       |
 
 `addPeer` returns the peer, with its `engine` and `syncedState()`, the store's synced keys as
 JSON. `network.peers` lists every peer in the order they joined.
@@ -179,9 +179,20 @@ network.addPeer({
 
 `expectConverged()` throws a `ConvergenceError` unless the peers agree. It compares, as JSON:
 
-- each peer's document, as its backend reads it, with the first peer's;
-- each peer's store, the keys its engine's `filter` syncs, with the first peer's;
-- each connected peer's store with its own document.
+- each peer's whole document, as its backend reads it, with the first peer's;
+- each peer's store with the first peer's, on the keys both sync;
+- each connected peer's store with its own document, on the keys the peer syncs.
+
+A peer's store holds the keys its `config`'s `keys`, `omit` and `filter` keep, as
+`peer.syncedState()` returns them. A key only its document holds counts as synced when that
+config keeps it, unless the store holds the key as a function, which the engine keeps local. So
+peers on different app versions converge: a key that one peer syncs and another keeps local
+stays in every document, and is compared through the documents and the stores that sync it.
+
+A store that cannot hold a key, such as a MobX class or a Jotai record that does not declare a
+key a newer peer adds, is reported at that key, since the simulator cannot tell a key the store
+cannot hold from one it lost. Give such a peer `keys` that leave the newer key out, to stand in
+for the older app version.
 
 The error lists one line per difference, with the first path where the two differ:
 

@@ -44,6 +44,19 @@ engine.connect();
 The store argument is optional and defaults to Jotai's default store. Pass the same store
 you give `<Provider store={store}>` if you use one.
 
+The atom must hold an object, whose top-level keys sync. An array atom or an async atom, whose
+value is a promise, fails to compile, and `connect()` throws a `TypeError` for one. Wrap an array
+in an object, or sync it as one key of a record of atoms, below:
+
+```ts
+// atom([{ id: "1", title: "a" }]) fails to compile
+const todosAtom = atom({ todos: [{ id: "1", title: "a" }] });
+
+createJotaiAdapter(todosAtom, store);
+```
+
+See [Object state](../../core/docs/sync-engine.md#object-state).
+
 To sync state spread across several atoms, pass a record of atoms. The state is typed from
 the atoms, one top-level key per atom:
 

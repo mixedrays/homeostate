@@ -2,6 +2,7 @@ import type { StateCreator, StoreMutatorIdentifier } from "zustand";
 import {
   createSyncEngine,
   type JsonObject,
+  type JsonObjectInput,
   type SetupOptions,
   type SyncEngine,
 } from "@homeostate/core";
@@ -20,10 +21,11 @@ declare module "zustand/vanilla" {
  * The `homeostate` middleware's options for a store whose state is `T`: the backend, the connect
  * mode and the engine's config, whose `filter`, `keys` and `omit` are typed by `T`.
  */
-export type HomeostateOptions<T extends object = JsonObject> = SetupOptions<T>;
+export type HomeostateOptions<T extends JsonObjectInput = JsonObject> =
+  SetupOptions<T>;
 
 export type HomeostateMiddleware = <
-  T extends object,
+  T extends JsonObjectInput,
   Mps extends [StoreMutatorIdentifier, unknown][] = [],
   Mcs extends [StoreMutatorIdentifier, unknown][] = [],
 >(
@@ -66,7 +68,7 @@ const rejectOuterPersist = (api: object, engine: SyncEngine): void => {
   });
 };
 
-const homeostateImpl = <T extends object>(
+const homeostateImpl = <T extends JsonObjectInput>(
   creator: StateCreator<T, [], []>,
   options: HomeostateOptions<T>,
 ): StateCreator<T, [], []> => {

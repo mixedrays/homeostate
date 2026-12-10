@@ -9,6 +9,7 @@ import {
 } from "vitest";
 import {
   createSyncEngine,
+  createSyncPredicate,
   type CrdtBackend,
   type JsonObject,
   type JsonObjectInput,
@@ -20,6 +21,7 @@ import { createMemoryBackend, type MemoryBackend } from "../testing.js";
 import {
   addTodo,
   createTestStore,
+  cutEmoji,
   deepFreeze,
   deleteTodo,
   prototypeHijacks,
@@ -1633,6 +1635,138 @@ describe("createSyncEngine", () => {
     });
   });
 
+  describe("lone surrogates", () => {
+    const replaced = "hi \uFFFD";
+    let warn: MockInstance<typeof console.warn>;
+    beforeEach(() => {
+      warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    it("gives the store U+FFFD for the ones it writes, as the backend holds, and warns once", () => {
+      const { backend, previous } = checkedBackend();
+      const store = createTestStore<Record<string, unknown>>({});
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+
+      store.setState({ name: cutEmoji, m: { [cutEmoji]: 1 } });
+      store.setState({ ...store.getState(), list: [cutEmoji] });
+
+      const expected = {
+        name: replaced,
+        m: { [replaced]: 1 },
+        list: [replaced],
+      };
+      expect(store.getState()).toEqual(expected);
+      expect(backend.read()).toEqual(expected);
+      expect(previous.at(-1)).toEqual({
+        name: replaced,
+        m: { [replaced]: 1 },
+      });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]![0]).toContain("U+FFFD");
+    });
+
+    it("keeps the store's objects that hold none", () => {
+      const backend = createMemoryBackend();
+      const todos = [{ title: "🙂" }];
+      const store = createTestStore<Record<string, unknown>>({ todos });
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+
+      store.setState({ ...store.getState(), name: cutEmoji });
+
+      expect(store.getState().todos).toBe(todos);
+      expect(store.getState().name).toBe(replaced);
+    });
+
+    it.each([
+      ["inserted among moved items", [2, "new", 0, 1]],
+      ["replacing an item", [0, "new", 2]],
+      ["after removed items", [2, "new"]],
+      ["replacing every item", ["new", "new", "new"]],
+    ] as [string, (number | "new")[]][])(
+      "replaces them in array items %s, keeping the items it held",
+      (_, layout) => {
+        const backend = createMemoryBackend();
+        const items = [{ t: "a" }, { t: "b" }, { t: "c" }];
+        const store = createTestStore<Record<string, unknown>>({
+          list: items,
+        });
+        createSyncEngine({ backend, adapter: store.adapter }).connect();
+
+        store.setState({
+          list: layout.map((at) =>
+            at === "new" ? { t: cutEmoji } : items[at],
+          ),
+        });
+
+        const list = store.getState().list as { t: string }[];
+        layout.forEach((at, index) => {
+          if (at === "new") expect(list[index]).toEqual({ t: replaced });
+          else expect(list[index]).toBe(items[at]);
+        });
+        expect(backend.read()).toEqual({ list });
+      },
+    );
+
+    it("writes nothing more for a store that keeps the replaced string", () => {
+      const backend = createMemoryBackend();
+      const store = createTestStore<Record<string, unknown>>({});
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+      store.setState({ name: cutEmoji });
+      const write = vi.spyOn(backend, "write");
+
+      store.setState({ ...store.getState(), other: 1 });
+
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(backend.read()).toEqual({ name: replaced, other: 1 });
+    });
+
+    it("seeds them as U+FFFD, in the store too", () => {
+      const backend = createMemoryBackend();
+      const store = createTestStore<Record<string, unknown>>({
+        name: cutEmoji,
+      });
+
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+
+      expect(backend.read()).toEqual({ name: replaced });
+      expect(store.getState()).toEqual({ name: replaced });
+    });
+
+    it("writes back one the store derives during an apply as U+FFFD", () => {
+      const backend = createMemoryBackend();
+      const store = createTestStore<Record<string, unknown>>({}, (state) =>
+        typeof state.long === "string" && state.short === undefined
+          ? { ...state, short: state.long.slice(0, 4) }
+          : state,
+      );
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+
+      backend.receive({ long: "hi 🙂🙂" });
+
+      expect(store.getState()).toEqual({ long: "hi 🙂🙂", short: replaced });
+      expect(backend.read()).toEqual({ long: "hi 🙂🙂", short: replaced });
+    });
+
+    it("merges an unwritten local change holding one with a remote change", () => {
+      const backend = createMemoryBackend({ a: 0 });
+      const store = createTestStore<Record<string, unknown>>({ a: 0 });
+      createSyncEngine({
+        backend,
+        adapter: store.adapter,
+        schedule: () => {},
+      }).connect();
+
+      backend.receive({ a: 1 });
+      store.setState({ ...store.getState(), name: cutEmoji });
+
+      expect(store.getState()).toEqual({ a: 1, name: replaced });
+      expect(backend.read()).toEqual({ a: 1, name: replaced });
+    });
+  });
+
   describe("untrusted key names", () => {
     it.each(prototypeMemberKeys)(
       "applies remote deletions of a %s key at any depth",
@@ -3010,6 +3144,41 @@ describe("createSyncEngine", () => {
       );
     });
 
+    it.each([
+      [
+        "an array",
+        [{ id: "1" }],
+        "StoreAdapter.getState() must return an object, got array: wrap the array in an object, as { items: [...] }",
+      ],
+      [
+        "a promise",
+        Promise.resolve({ id: "1" }),
+        "StoreAdapter.getState() must return an object, got promise",
+      ],
+    ])(
+      "throws from connect, without writing, when getState() returns %s",
+      (_kind, state, message) => {
+        const backend = createMemoryBackend({ held: 1 });
+        const write = vi.spyOn(backend, "write");
+        const setState = vi.fn();
+        const engine = createSyncEngine({
+          backend,
+          adapter: {
+            // The types rule it out; an untyped or cast store can still return it.
+            getState: () => state as unknown as object,
+            setState,
+            subscribe: () => () => {},
+          },
+        });
+
+        expect(() => engine.connect()).toThrow(new TypeError(message));
+
+        expect(write).not.toHaveBeenCalled();
+        expect(setState).not.toHaveBeenCalled();
+        expect(engine.getStatus().connected).toBe(false);
+      },
+    );
+
     const noObject = new TypeError(
       "CrdtBackend.read() must return a plain object, got null",
     );
@@ -3614,5 +3783,59 @@ describe("createSyncEngine", () => {
       expect(Object.keys(synced)).toEqual(["count", "when"]);
       expect(synced.when).toBe(when);
     });
+  });
+});
+
+describe("createSyncPredicate", () => {
+  it("syncs a key by name, as keys, omit and filter decide", () => {
+    const all = createSyncPredicate({});
+    const listed = createSyncPredicate({
+      keys: ["todos", "title"],
+      filter: (key) => key !== "title",
+    });
+    const omitted = createSyncPredicate({ omit: ["draft"] });
+
+    expect(all("anything", 1)).toBe(true);
+    expect(listed("todos", [])).toBe(true);
+    expect(listed("title", "")).toBe(false);
+    expect(listed("meta", {})).toBe(false);
+    expect(omitted("draft", "")).toBe(false);
+    expect(omitted("newerKey", 1)).toBe(true);
+  });
+
+  it("syncs keys less omit when given both", () => {
+    const isSynced = createSyncPredicate({
+      keys: ["todos", "title"],
+      omit: ["title"],
+    } as unknown as SyncEngineConfig);
+
+    expect(isSynced("todos", [])).toBe(true);
+    expect(isSynced("title", "")).toBe(false);
+  });
+
+  it("never syncs __proto__ or a function, and calls filter for neither", () => {
+    const filter = vi.fn(() => true);
+    const isSynced = createSyncPredicate({ filter });
+
+    expect(isSynced("__proto__", {})).toBe(false);
+    expect(isSynced("addTodo", () => {})).toBe(false);
+    expect(filter).not.toHaveBeenCalled();
+  });
+
+  it("keeps the keys getSyncedState holds", () => {
+    const state = { ...setSearchTerm(threeTodos(), "x"), addTodo: () => {} };
+    const config = { omit: ["searchTerm"] } as const;
+    const engine = createSyncEngine({
+      ...config,
+      backend: createMemoryBackend(),
+      adapter: createTestStore(state).adapter,
+    });
+    const isSynced = createSyncPredicate<typeof state>(config);
+
+    expect(
+      Object.keys(state).filter((key) =>
+        isSynced(key, state[key as keyof typeof state]),
+      ),
+    ).toEqual(Object.keys(engine.getSyncedState()));
   });
 });

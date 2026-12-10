@@ -287,11 +287,11 @@ interface PersistableDoc {
 }
 ```
 
-| Member                | Contract                                                                                                                                                                                |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `encode()`            | Encodes the entire document as an update accepted by `apply`.                                                                                                                           |
-| `apply(update)`       | Merges binary updates or snapshots. Repeated and out-of-order updates must be safe. Throws for bytes it cannot apply, so that `createPersistence` keeps them in storage.                |
-| `subscribe(callback)` | Reports local changes and changes received from peers as binary updates. Changes made through this interface's own `apply` must not be reported again. Returns an unsubscribe function. |
+| Member                | Contract                                                                                                                                                                                                                                                                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `encode()`            | Encodes the entire document as an update accepted by `apply`.                                                                                                                                                                                                                                                                                    |
+| `apply(update)`       | Merges binary updates or snapshots. Repeated and out-of-order updates must be safe. Throws for bytes it cannot apply, so that `createPersistence` keeps them in storage.                                                                                                                                                                         |
+| `subscribe(callback)` | Reports local changes and changes received from peers as binary updates. Changes made through this interface's own `apply` must not be reported again. Persistence copies each update before the callback returns, so the document may reuse or mutate that array, or the buffer behind a subarray, afterwards. Returns an unsubscribe function. |
 
 Not reporting `apply`'s own changes keeps restored updates from being stored again. Use
 `createYjsPersistable`, `createLoroPersistable` or `createAutomergePersistable` from the

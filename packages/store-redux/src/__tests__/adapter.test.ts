@@ -671,3 +671,14 @@ describe("Redux-like stores", () => {
     createReduxAdapter(store, (next: Counter) => ({ payload: next }));
   });
 });
+
+describe("array state", () => {
+  it("is a type error, since only an object's keys can sync", () => {
+    const misuse = () => {
+      const store = legacy_createStore((state: string[] = []) => state);
+      // @ts-expect-error An array is not an object state; wrap it in one.
+      createReduxAdapter(store);
+    };
+    expect(misuse).toBeTypeOf("function");
+  });
+});

@@ -65,8 +65,20 @@ the keys the room lacks are seeded from the node unless `seed` is `false`.
 The helper syncs the node's snapshot: local changes go to the backend once per action, and remote
 changes are applied with `applySnapshot`, so instances with an identifier are reconciled in place
 instead of being recreated. Pass the root instance, or any subtree node to sync only that part. The
-snapshot must be an object, as a model's or a map's is: an array node makes `connect()` throw a
-`TypeError`.
+snapshot must be an object, as a model's or a map's is: an array node, such as `store.todos`, fails
+to compile, and `connect()` throws a `TypeError` for one. Sync the model that holds the array, or
+wrap the array in a model of its own:
+
+```ts
+const TodoList = types.model({ todos: types.array(Todo) });
+const Root = types.model({ list: TodoList, user: types.string });
+const root = Root.create({ list: { todos: [] }, user: "ann" });
+
+// syncStateTree(root.list.todos, { backend }) fails to compile
+syncStateTree(root.list, { backend });
+```
+
+See [Object state](../../core/docs/sync-engine.md#object-state).
 
 A key the room holds outside the model, such as one a peer running a newer version of the app adds,
 never reaches the node and stays in the room as it is, with or without `keys`: this peer deletes

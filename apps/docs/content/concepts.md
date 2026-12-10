@@ -34,13 +34,17 @@ says nothing about the network.
 A `StoreAdapter` reads, replaces and watches the store:
 
 ```ts
-interface StoreAdapter<S extends object> {
+interface StoreAdapter<S extends JsonObjectInput> {
   getState: () => S;
   setState: (state: S) => void;
   subscribe: (onStoreChange: () => void) => Unsubscribe;
   batchWrites?: boolean;
 }
 ```
+
+The state is an object whose top-level keys sync. An array or a promise state fails to compile,
+and `connect()` throws a `TypeError` for one; see
+[Object state](../../../packages/core/docs/sync-engine.md#object-state).
 
 `setState` is called only for changes that come from the backend. The engine ignores store
 notifications raised while it runs, so an adapter needs no echo suppression of its own. What the
@@ -73,6 +77,12 @@ Peers read what is stored: a `Date` reaches them as its ISO string, not as a `Da
 that wrote it reads the string too once it applies a remote change. Keep timestamps in synced
 state as strings or numbers, and convert them where the app reads them.
 
+A string or key holding a lone surrogate, half of a character such as an emoji, as cutting a
+string by UTF-16 length with `slice` leaves it, is stored with U+FFFD (`�`) in its place, as
+every CRDT library stores it. The engine gives the store that wrote it the replaced string at
+once, so the store holds what its peers hold, and warns once in development. Cut strings by code
+point, such as with `Array.from(text).slice(0, 80).join("")`, to keep whole characters.
+
 Numbers are JavaScript doubles, on every supplied backend. An integer beyond
 `Number.MAX_SAFE_INTEGER`, such as `2 ** 53 + 2` or `1e21`, reads back as the number written,
 but has only a double's precision: `2 ** 53 + 1` is already `2 ** 53`. Keep ids and amounts
@@ -89,6 +99,7 @@ A `CrdtBackend` holds the synced part of the state in a CRDT or any other replic
 
 ```ts
 type JsonObject = Record<string, unknown>;
+// Also rules out promises: `then` may hold anything but a function.
 type JsonObjectInput = { [key: string]: any; [Symbol.iterator]?: never };
 
 interface CrdtBackend {
@@ -101,7 +112,7 @@ interface CrdtBackend {
 
 - `read` returns a plain JSON snapshot, an object that does not alias the backend's internals.
 - `write` makes the backend equal to `next` in one atomic transaction. `next` is any object
-  but an array or another iterable, including state typed with an `interface`. The engine passes
+  but an array, another iterable or a promise, including state typed with an `interface`. The engine passes
   the whole document, with the keys it does not sync as the backend holds them. It also passes
   `previous`, what the backend holds as far as it knows. The supplied backends are built with
   core's `createCrdtBackend`, which diffs the two with `applyChanges`, so a write becomes small

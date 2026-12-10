@@ -105,3 +105,13 @@ describe("TanStackStoreAdapter", () => {
     expect(store.state.count).toBe(1);
   });
 });
+
+describe("array state", () => {
+  it("is a type error, since only an object's keys can sync", () => {
+    const misuse = () => {
+      // @ts-expect-error An array is not an object state; wrap it in one.
+      createTanStackStoreAdapter(new Store([{ id: "1" }]));
+    };
+    expect(misuse).toBeTypeOf("function");
+  });
+});
