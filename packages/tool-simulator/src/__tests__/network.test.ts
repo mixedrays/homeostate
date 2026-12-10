@@ -13,8 +13,10 @@ import {
   ConvergenceError,
   createNetwork,
   LostKeyError,
+  runRandomized,
   type Network,
   type NetworkOptions,
+  type PeerSetup,
 } from "../index";
 import {
   backends,
@@ -444,6 +446,137 @@ const addRecordingPeer = (network: Network) => {
   });
   return recording;
 };
+
+describe.each(backends)("%s peers that sync different keys", (_name, docs) => {
+  type Config = PeerSetup<TodoState>["config"];
+  const localTitle: [string, Config][] = [
+    ["omit", { omit: ["title"] }],
+    ["keys", { keys: ["todos", "meta"] }],
+    ["filter", { filter: (key) => key !== "title" }],
+  ];
+
+  /** A newer peer that syncs every key and an older one that keeps `title` local. */
+  const addNewerAndOlder = async (config: Config, olderFirst = false) => {
+    network = createNetwork({ seed: 1 });
+    const newer = todoPeer(docs, olderFirst ? 1 : 0);
+    const older = todoPeer(docs, olderFirst ? 0 : 1, { config });
+    for (const { setup } of olderFirst ? [older, newer] : [newer, older])
+      network.addPeer(setup);
+    await network.settle();
+    return { network, newer, older };
+  };
+
+  it.each(localTitle)(
+    "converge when the older peer keeps a key local with %s",
+    async (_option, config) => {
+      for (const olderFirst of [false, true]) {
+        const { network, newer, older } = await addNewerAndOlder(
+          config,
+          olderFirst,
+        );
+
+        newer.store.setState({ title: "shared title" });
+        newer.store.setState({ todos: [{ title: "milk", done: false }] });
+        older.store.setState((s) => ({
+          todos: [...s.todos, { title: "bread", done: false }],
+        }));
+        await network.settle();
+
+        expect(network.differences()).toEqual([]);
+        network.expectConverged();
+        expect(older.store.getState().title).toBe("");
+        for (const peer of network.peers)
+          expect(peer.backend.read()).toHaveProperty("title", "shared title");
+        network.destroy();
+      }
+    },
+  );
+
+  it("converge in a randomized run with one peer keeping a key local", async () => {
+    await runRandomized({
+      seed: 3,
+      peers: 3,
+      steps: 50,
+      createPeer: (index) =>
+        todoPeer(
+          docs,
+          index,
+          index === 2 ? { config: { omit: ["title"] } } : {},
+        ).setup,
+    });
+  });
+
+  it("report a peer whose store lacks a key it syncs and its document holds", async () => {
+    network = createNetwork({ seed: 2 });
+    network.addPeer(todoPeer(docs, 0).setup);
+    // Like a MobX class that does not declare `meta`, standing in for an older app version.
+    const { setup } = todoPeer(docs, 1);
+    const withoutMeta = (state: TodoState): TodoState => {
+      const rest: Partial<TodoState> = { ...state };
+      delete rest.meta;
+      return rest as TodoState;
+    };
+    network.addPeer({
+      ...setup,
+      adapter: {
+        getState: () => withoutMeta(setup.adapter.getState()),
+        setState: (state) => setup.adapter.setState(withoutMeta(state)),
+        subscribe: (listener) => setup.adapter.subscribe(listener),
+      },
+    });
+    await network.settle();
+
+    expect(network.differences()).toEqual([
+      "peer-1's store differs from its document at meta: missing vs {}",
+      "peer-1's store differs from peer-0's at meta: missing vs {}",
+    ]);
+  });
+
+  it("report two peers that sync a key and hold different values", async () => {
+    const { network, newer, older } = await addNewerAndOlder({
+      omit: ["meta"],
+    });
+    network.isolate(network.peers[0]);
+    newer.store.setState({ title: "newer" });
+    older.store.setState({ title: "older" });
+    await network.settle();
+
+    expect(network.differences()).toEqual([
+      `peer-1's document differs from peer-0's at title: "older" vs "newer"`,
+      `peer-1's store differs from peer-0's at title: "older" vs "newer"`,
+    ]);
+  });
+
+  it("report documents that differ on a key no peer syncs", async () => {
+    network = createNetwork({ seed: 4 });
+    for (const index of [0, 1])
+      network.addPeer(
+        todoPeer(docs, index, { config: { omit: ["title"] } }).setup,
+      );
+    await network.settle();
+    const [first] = network.peers;
+    network.isolate(first);
+    first.backend.write({ ...first.backend.read(), title: "only here" });
+    await network.settle();
+
+    expect(network.differences()).toEqual([
+      `peer-1's document differs from peer-0's at title: missing vs "only here"`,
+    ]);
+  });
+
+  it("leave out a room key a peer's store holds as an action", async () => {
+    const { network, newer } = await addNewerAndOlder({});
+    // The older peer's store holds `title` as an action, so its engine keeps the room's value.
+    const older = network.peers[1];
+    older.adapter.setState({ ...older.adapter.getState(), title: () => {} });
+    await network.settle();
+    newer.store.setState({ title: "shared title" });
+    await network.settle();
+
+    network.expectConverged();
+    expect(older.backend.read()).toHaveProperty("title", "shared title");
+  });
+});
 
 describe("createNetwork", () => {
   it("holds each message for its latency", async () => {

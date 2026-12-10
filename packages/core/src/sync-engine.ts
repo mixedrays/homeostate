@@ -193,14 +193,23 @@ export class WriteLoopError extends Error {
 declare const queueMicrotask: (callback: () => void) => void;
 
 /**
- * The one test of whether a top-level entry is synced, in both directions: never `__proto__` or a
- * function, then `keys` and `omit` by name, then `filter`.
+ * Returns the test the sync engine applies to each top-level entry, in both directions, to tell
+ * whether it is synced: never `__proto__` or a function, then `keys` and `omit` by name, then
+ * `filter`. Pass the engine's config to tell which keys of a store or a backend that engine
+ * syncs, including keys only the backend holds, such as keys an older or newer peer writes.
+ *
+ * @example
+ * ```typescript
+ * const isSynced = createSyncPredicate({ omit: ['draft'] });
+ * isSynced('todos', []); // true
+ * isSynced('draft', ''); // false
+ * ```
  */
-const syncPredicate = ({
-  filter,
-  keys,
-  omit,
-}: SyncEngineConfig): ((key: string, value: unknown) => boolean) => {
+export function createSyncPredicate<S extends object>(
+  config: SyncEngineConfig<S>,
+): (key: string, value: unknown) => boolean {
+  // Untyped: the test also takes keys the backend holds that `S` does not declare.
+  const { filter, keys, omit } = config as SyncEngineConfig;
   const listed = keys === undefined ? undefined : new Set<string>(keys);
   const omitted = new Set<string>(omit);
   return (key, value) =>
@@ -209,7 +218,7 @@ const syncPredicate = ({
     (listed === undefined || listed.has(key)) &&
     !omitted.has(key) &&
     (filter === undefined || filter(key));
-};
+}
 
 /**
  * Creates a disconnected sync engine, which keeps a store, through its adapter, and a CRDT
@@ -229,8 +238,7 @@ export function createSyncEngine<S extends object>(
   options: SyncEngineOptions<S>,
 ): SyncEngine {
   const { backend, adapter, seed = true, schedule, onError } = options;
-  // Untyped: the engine also tests keys the backend holds that `S` does not declare.
-  const isSynced = syncPredicate(options as SyncEngineConfig);
+  const isSynced = createSyncPredicate<S>(options);
 
   let connected = false;
   let storeUnsubscribe: Unsubscribe | null = null;

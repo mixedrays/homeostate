@@ -9,6 +9,7 @@ import {
 } from "vitest";
 import {
   createSyncEngine,
+  createSyncPredicate,
   type CrdtBackend,
   type JsonObject,
   type JsonObjectInput,
@@ -3702,5 +3703,59 @@ describe("createSyncEngine", () => {
       expect(Object.keys(synced)).toEqual(["count", "when"]);
       expect(synced.when).toBe(when);
     });
+  });
+});
+
+describe("createSyncPredicate", () => {
+  it("syncs a key by name, as keys, omit and filter decide", () => {
+    const all = createSyncPredicate({});
+    const listed = createSyncPredicate({
+      keys: ["todos", "title"],
+      filter: (key) => key !== "title",
+    });
+    const omitted = createSyncPredicate({ omit: ["draft"] });
+
+    expect(all("anything", 1)).toBe(true);
+    expect(listed("todos", [])).toBe(true);
+    expect(listed("title", "")).toBe(false);
+    expect(listed("meta", {})).toBe(false);
+    expect(omitted("draft", "")).toBe(false);
+    expect(omitted("newerKey", 1)).toBe(true);
+  });
+
+  it("syncs keys less omit when given both", () => {
+    const isSynced = createSyncPredicate({
+      keys: ["todos", "title"],
+      omit: ["title"],
+    } as unknown as SyncEngineConfig);
+
+    expect(isSynced("todos", [])).toBe(true);
+    expect(isSynced("title", "")).toBe(false);
+  });
+
+  it("never syncs __proto__ or a function, and calls filter for neither", () => {
+    const filter = vi.fn(() => true);
+    const isSynced = createSyncPredicate({ filter });
+
+    expect(isSynced("__proto__", {})).toBe(false);
+    expect(isSynced("addTodo", () => {})).toBe(false);
+    expect(filter).not.toHaveBeenCalled();
+  });
+
+  it("keeps the keys getSyncedState holds", () => {
+    const state = { ...setSearchTerm(threeTodos(), "x"), addTodo: () => {} };
+    const config = { omit: ["searchTerm"] } as const;
+    const engine = createSyncEngine({
+      ...config,
+      backend: createMemoryBackend(),
+      adapter: createTestStore(state).adapter,
+    });
+    const isSynced = createSyncPredicate<typeof state>(config);
+
+    expect(
+      Object.keys(state).filter((key) =>
+        isSynced(key, state[key as keyof typeof state]),
+      ),
+    ).toEqual(Object.keys(engine.getSyncedState()));
   });
 });
