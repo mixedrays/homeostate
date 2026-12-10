@@ -115,7 +115,8 @@ A key is synced when `keys` lists it or `omit` does not name it, and `filter`, i
 it; `filter` is called only for the keys `keys` and `omit` leave. Its `key` is typed by `S`, but it
 is also called with keys the backend holds that `S` does not declare; type it as `string` to
 compare it with such a key. Filtering is top-level; it does not remove nested functions or turn
-non-JSON values into JSON. Use plain JSON for the synced data.
+non-JSON values into JSON. Use plain JSON for the synced data. Passing both `keys` and `omit`,
+which fails to compile, syncs the keys `keys` lists and `omit` does not name.
 
 A key the store holds as a function, such as an action, is never synced, whatever the options
 say, even under a key `keys` lists. The engine neither writes it nor reads the backend's value
@@ -239,7 +240,8 @@ concurrent insert duplicates items. For such an adapter the engine batches local
 
 So a local change reaches the backend a microtask after the store changed. Code and tests that
 read the backend right after changing the store wait for it first, such as with
-`await Promise.resolve()`. Adapters without the flag are written synchronously.
+`await Promise.resolve()`. Adapters without the flag are written synchronously. The engine reads
+the flag once, when it is created.
 
 An adapter that wraps one that sets `batchWrites` must keep the flag, as
 [`scopeAdapter`](#scopeadapter) does:
@@ -533,7 +535,8 @@ const unsubscribe = engine.subscribe(() => {
 
 `getStatus()` is current whenever it is read, also from a store subscriber or a listener during
 reconciliation. It returns a frozen object, the same one until a field changes, so comparing by
-identity tells whether it changed: `useSyncExternalStore` needs that. A sync event listener
+identity tells whether it changed: `useSyncExternalStore` needs that. A status without a failure
+is always the same object for the same `connected` value. A sync event listener
 already reads the new status, and local and remote changes leave the object as it was, so a
 listener that compares it does nothing for them.
 
@@ -840,13 +843,13 @@ It is assignable to `JsonObject`, so a backend uses `next` as one without a cast
 has no index signature, so `read()` converts to one through `unknown`:
 `backend.read() as unknown as State`.
 
-| Member                   | Contract                                                                                                                                                                    |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read()`                 | Returns a plain JSON snapshot that does not alias mutable backend internals. For the sync engine, expose the synced top-level state as an object.                           |
-| `write(next, previous?)` | Makes the synced subtree equal to `next` in one atomic transaction. The backend chooses how to turn that snapshot into CRDT operations.                                     |
-| `revision()`             | A value equal (`===`) to an earlier one only if the synced subtree has not changed since, reported or not; `undefined` while it cannot tell.                                |
-| `subscribe(callback)`    | Reports changes outside this backend's own `write`, including imports from peers and local edits made directly on the document. Returns an unsubscribe function.            |
-| `text`                   | Optional. The [text policy](./diffing.md#text-policy): which strings the backend keeps as its text type, by path from the synced subtree's root, as its `text` option says. |
+| Member                   | Contract                                                                                                                                                                                            |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read()`                 | Returns a plain JSON snapshot that does not alias mutable backend internals. For the sync engine, expose the synced top-level state as an object.                                                   |
+| `write(next, previous?)` | Makes the synced subtree equal to `next` in one atomic transaction. The backend chooses how to turn that snapshot into CRDT operations.                                                             |
+| `revision()`             | A value equal (`===`) to an earlier one only if the synced subtree has not changed since, reported or not; `undefined` while it cannot tell. Must be cheap: the engine calls it around every write. |
+| `subscribe(callback)`    | Reports changes outside this backend's own `write`, including imports from peers and local edits made directly on the document. Returns an unsubscribe function.                                    |
+| `text`                   | Optional. The [text policy](./diffing.md#text-policy): which strings the backend keeps as its text type, by path from the synced subtree's root, as its `text` option says.                         |
 
 `text` tells the engine how the backend merges strings. When the engine merges a local change into
 a remote change it has not applied yet, as with [`schedule`](#coalescing-remote-changes), it
