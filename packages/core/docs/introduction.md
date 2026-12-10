@@ -41,10 +41,10 @@ engine.disconnect();
 
 Here, `doc` is your Yjs document and `adapter` comes from your state manager's `store-*`
 package. `omit` keeps `draft` on this device, and functions such as actions always stay
-local. On `connect()` the backend's values win over the store's. Once connected, what the
-store or the backend throws goes to `onError` instead of the other side's notifier. See the
+local. See [Connecting](/docs/concepts#connecting) for what `connect()` does,
+[Reporting errors](./sync-engine.md#reporting-errors) for `onError`, and the
 [sync engine reference](./sync-engine.md) for all options, lifecycle methods and adapter
-contracts, or [Connecting](/docs/concepts#connecting) for the reconciliation model.
+contracts.
 
 ## API reference
 

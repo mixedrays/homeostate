@@ -85,10 +85,10 @@ atom with another initial value to `undefined` resets it to that value on every 
 included.
 
 The record's keys are the whole synced state: a key the backend holds that the record does not
-list, such as one a peer running a newer version of the app adds, never reaches an atom and stays
-in the room as it is, with or without the sync engine's `keys` option. A custom root that reads
-only its atoms behaves the same way. See
-[Keys this peer does not sync](../../core/docs/sync-engine.md#keys-this-peer-does-not-sync).
+list, such as one a peer running a newer version of the app adds, never reaches an atom, with or
+without the sync engine's `keys` option, and is kept as [Keys this peer does not
+sync](../../core/docs/sync-engine.md#keys-this-peer-does-not-sync) says. A custom root that reads
+only its atoms behaves the same way.
 
 Write a custom root when the synced state is not one key per atom, or a removed key needs another
 fallback than the atom's initial value. Pass a derived writable atom that reads the atoms and fans
@@ -172,9 +172,9 @@ function SyncTodos() {
 The first render shows the atoms' initial values, since the atom connects after that render and
 then adopts what the room holds.
 
-Each mount is a reconnect, which follows [the reconnect rule](/docs/concepts#connecting): edits
-made to the atoms while unmounted are dropped for every key the backend holds. To edit offline,
-keep the atom mounted and disconnect the CRDT library's provider instead.
+Each mount is a reconnect; [Connecting](/docs/concepts#connecting) says what that drops of the
+edits made while unmounted. To edit offline, keep the atom mounted and disconnect the CRDT
+library's provider instead.
 
 If connecting throws, the error reaches whoever mounted the atom, and that store stays unsynced
 until it is discarded.

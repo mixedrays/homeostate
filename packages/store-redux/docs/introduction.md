@@ -66,8 +66,8 @@ store.homeostate.disconnect(); // stop syncing
 store.homeostate.connect(); // sync again
 ```
 
-The store connects when it is created: a room that already has state replaces the store's
-synced state, and an empty room is seeded from the store. The enhancer applies remote changes
+The store connects when it is created; [Connecting](/docs/concepts#connecting) says how it
+reconciles with the room. The enhancer applies remote changes
 by dispatching `replaceState`, an action that replaces the whole root state, and wraps the
 root reducer in `withHomeostate` to handle it, whatever its shape. It also wraps a reducer
 later passed to `store.replaceReducer`.
@@ -112,13 +112,11 @@ const store = configureStore({
 provider.once("sync", () => store.homeostate.connect());
 ```
 
-Until then the store works locally. Connecting then works as on any `connect()`: the room's
-values replace the store's for every key the room holds, edits made meanwhile included, and
-keys the room lacks seed it.
+Until then the store works locally; [Connecting](/docs/concepts#connecting) says what becomes of
+the edits made meanwhile.
 
-Waiting this way keeps the store's initial state from competing with a populated room; see
-[Waiting for the room](../../core/docs/sync-engine.md#waiting-for-the-room) for what to wait
-for, such as `persistence.whenLoaded`.
+[Waiting for the room](../../core/docs/sync-engine.md#waiting-for-the-room) says what to wait for,
+such as `persistence.whenLoaded`, and why.
 
 ### Placing the enhancer
 

@@ -60,8 +60,8 @@ engine.disconnect(); // stop syncing
 engine.connect(); // sync again
 ```
 
-The store connects before the helper returns: a room that already has state replaces the store's
-synced fields, and an empty room is seeded from the store.
+The store connects before the helper returns; [Connecting](/docs/concepts#connecting) says how it
+reconciles with the room.
 
 | Option                                  | Default  | Description                                                 |
 | --------------------------------------- | -------- | ----------------------------------------------------------- |
@@ -95,9 +95,8 @@ with `keys` it checks them then, so make the store observable first: a store tha
 observable throws. Without `keys`, a field added to the store later is not synced.
 
 A key the room holds outside the store's synced fields, such as one a peer running a newer version
-of the app adds, stays in the room as it is: this peer never reads or deletes it. A synced field
-this peer removes is deleted from the room. See
-[Keys this peer does not sync](../../core/docs/sync-engine.md#keys-this-peer-does-not-sync).
+of the app adds, is kept as [Keys this peer does not
+sync](../../core/docs/sync-engine.md#keys-this-peer-does-not-sync) says.
 
 A remote change is reconciled into the observable tree instead of being assigned over it:
 only the fields, array elements and keys that differ are written, inside one action. Items
@@ -123,9 +122,8 @@ provider.once("sync", () => engine.connect());
 
 A field added afterwards to an `observable({...})` store is not synced unless `keys` names it.
 
-Waiting this way keeps the store's initial state from competing with a populated room; see
-[Waiting for the room](../../core/docs/sync-engine.md#waiting-for-the-room) for what to wait
-for, such as `persistence.whenLoaded`.
+[Waiting for the room](../../core/docs/sync-engine.md#waiting-for-the-room) says what to wait for,
+such as `persistence.whenLoaded`, and why.
 
 ### Without the helper
 
@@ -160,6 +158,5 @@ const engine = syncMobxStore(store, {
 });
 ```
 
-A remote change is applied outside any reaction, so without `onError` an error from it
-propagates to the provider as with any other store. See
-[Reporting errors](../../core/docs/sync-engine.md#reporting-errors).
+A remote change is applied outside any reaction, so its errors go where
+[Reporting errors](../../core/docs/sync-engine.md#reporting-errors) says, as for any other store.
