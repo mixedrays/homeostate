@@ -1,6 +1,6 @@
 ---
 name: pr-creator
-description: Pushes a committed task branch and opens a draft pull request whose body follows the pr skill. Use after the implementer agent commits its work, or when the user asks to open a PR for a branch. Pass the branch, its worktree path, and the ticket reference or a summary of the task, since this agent can't see the conversation.
+description: Pushes a committed task branch and opens a pull request whose body follows the pr skill. Use after the implementer agent commits its work, or when the user asks to open a PR for a branch. Pass the branch, its worktree path, and the ticket reference or a summary of the task, since this agent can't see the conversation.
 model: sonnet
 effort: high
 skills:
