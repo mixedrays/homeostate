@@ -38,6 +38,10 @@ export const collectMeta = (): RenderMeta => {
     "@reduxjs/toolkit",
     "react-redux",
     "zustand",
+    "jotai",
+    "valtio",
+    "@tanstack/store",
+    "@tanstack/react-store",
     "yjs",
   ];
   for (const name of named) {
