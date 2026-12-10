@@ -119,7 +119,7 @@ interface CrdtBackend {
   edits instead of replacing the document.
 - `revision` tells the engine whether the document may have changed since it last synced,
   even before `subscribe` reports the change. If it has, the engine applies that change to the
-  store before writing a local one, which loses what it did to synced keys. While the backend
+  store before writing a local one, merged with the local change. While the backend
   cannot tell, `revision` returns `undefined`, and the engine reads the backend before the local
   change.
 - `subscribe` reports changes that did not come through the backend's own `write`: imports
