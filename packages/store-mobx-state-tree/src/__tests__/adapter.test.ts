@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { reaction } from "mobx";
-import { getSnapshot, types } from "mobx-state-tree";
+import { getSnapshot, onSnapshot, types } from "mobx-state-tree";
 import { createSyncEngine } from "@homeostate/core";
 import {
   createMemoryBackend,
@@ -184,6 +184,104 @@ describe("MobxStateTreeAdapter", () => {
 
     backend.receive({ todos: [], filter: "all" });
     expect(store.todos).toHaveLength(3);
+  });
+});
+
+describe("a remotely reordered list", () => {
+  const size = 1000;
+  const items = Array.from({ length: size }, (_, i) => ({
+    id: String(i),
+    title: `t${i}`,
+    done: false,
+  }));
+
+  const setup = () => {
+    const destroyed: string[] = [];
+    const Item = Todo.actions((self) => ({
+      beforeDestroy() {
+        destroyed.push(self.id);
+      },
+    }));
+    const store = types
+      .model("ItemStore", { todos: types.array(Item) })
+      .create({ todos: items });
+    const backend = createMemoryBackend();
+    createSyncEngine({
+      backend,
+      adapter: createMobxStateTreeAdapter(store),
+    }).connect();
+    return { store, backend, destroyed, before: [...store.todos] };
+  };
+
+  it("keeps every node when an item moves to the end", () => {
+    const { store, backend, destroyed, before } = setup();
+
+    backend.receive({ todos: [...items.slice(1), items[0]] });
+
+    expect(getSnapshot(store).todos.map((todo) => todo.id)).toEqual([
+      ...items.slice(1).map((todo) => todo.id),
+      "0",
+    ]);
+    expect(
+      store.todos.filter((todo, i) => todo !== before[(i + 1) % size]),
+    ).toHaveLength(0);
+    expect(destroyed).toEqual([]);
+  });
+
+  it("keeps the node of a moved item that also changed, and applies the change", () => {
+    const { store, backend, destroyed, before } = setup();
+
+    backend.receive({
+      todos: [{ ...items[size - 1], done: true }, ...items.slice(0, -1)],
+    });
+
+    expect(store.todos[0]).toBe(before[size - 1]);
+    expect(store.todos[0].done).toBe(true);
+    expect(store.todos[1]).toBe(before[0]);
+    expect(destroyed).toEqual([]);
+  });
+
+  it("notifies once per remote change", () => {
+    const { store, backend } = setup();
+    const notified = vi.fn();
+    const stop = onSnapshot(store, notified);
+
+    backend.receive({ todos: [...items.slice(1), items[0]] });
+
+    expect(notified).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it("keeps the nodes of a nested list reordered in an item after a removed one", () => {
+    const Tag = types.model("Tag", { id: types.identifier });
+    const Card = types.model("Card", {
+      id: types.identifier,
+      tags: types.array(Tag),
+    });
+    const cards = ["a", "b", "c"].map((id) => ({
+      id,
+      tags: ["x", "y", "z"].map((tag) => ({ id: `${id}${tag}` })),
+    }));
+    const store = types
+      .model("Board", { cards: types.array(Card) })
+      .create({ cards });
+    const backend = createMemoryBackend();
+    createSyncEngine({
+      backend,
+      adapter: createMobxStateTreeAdapter(store),
+    }).connect();
+    const tags = [...store.cards[2].tags];
+
+    const [x, y, z] = cards[2].tags;
+    backend.receive({ cards: [cards[1], { id: "c", tags: [z, x, y] }] });
+
+    expect(getSnapshot(store.cards[1]).tags.map((tag) => tag.id)).toEqual([
+      "cz",
+      "cx",
+      "cy",
+    ]);
+    expect([...store.cards[1].tags]).toEqual([tags[2], tags[0], tags[1]]);
+    expect(store.cards[1].tags[0]).toBe(tags[2]);
   });
 });
 

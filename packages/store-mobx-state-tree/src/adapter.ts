@@ -1,15 +1,22 @@
 import {
   applySnapshot,
+  escapeJsonPath,
   getSnapshot,
   getType,
+  isStateTreeNode,
+  onPatch,
   onSnapshot,
+  tryResolve,
   typecheck,
   type IAnyType,
   type IStateTreeNode,
   type IType,
 } from "mobx-state-tree";
+import { getChanges } from "@homeostate/core";
 import type {
   JsonObjectInput,
+  ListChange,
+  RecordChange,
   StoreAdapter,
   Unsubscribe,
 } from "@homeostate/core";
@@ -54,6 +61,74 @@ export interface MobxStateTreeAdapterOptions {
     | ((errors: SnapshotValidationError[], snapshot: unknown) => void);
 }
 
+type Path = (string | number)[];
+
+type EditStep = Extract<RecordChange | ListChange, { type: "edit" }>;
+
+/**
+ * The paths of the lists that `next` reorders: their edit script removes items and inserts as
+ * many, as for a moved item, so the length stays.
+ */
+const reorderedLists = (
+  current: JsonObjectInput,
+  next: JsonObjectInput,
+): Path[] => {
+  const found: Path[] = [];
+  const visitRecord = (changes: RecordChange[], path: Path): void => {
+    for (const change of changes)
+      if (change.type === "edit") visit(change, [...path, change.key]);
+  };
+  const visitList = (changes: ListChange[], path: Path): void => {
+    let deleted = 0;
+    let inserted = 0;
+    for (const change of changes)
+      if (change.type === "delete") deleted += change.count;
+      else if (change.type === "insert") inserted++;
+    if (deleted > 0 && deleted === inserted) {
+      found.push(path);
+      return;
+    }
+    // An edit's key is its index after the steps before it; the node still sits at the old one.
+    let shift = 0;
+    for (const change of changes)
+      if (change.type === "delete") shift += change.count;
+      else if (change.type === "insert") shift--;
+      else if (change.type === "edit")
+        visit(change, [...path, change.key + shift]);
+  };
+  const visit = (change: EditStep, path: Path): void => {
+    if (change.kind === "list") visitList(change.changes, path);
+    else if (change.kind === "record") visitRecord(change.changes, path);
+  };
+  visitRecord(getChanges(current, next), []);
+  return found;
+};
+
+/**
+ * MST 7.4 and 8.0 apply a snapshot to an array of unchanged length index by index, so after a
+ * reorder each index gets another identifier and every node there is destroyed and recreated.
+ * While the array has a patch listener, they match children by identifier instead, as MST 9 does
+ * for a reorder. So a no-op listener goes on each list `next` reorders, for the time of the apply.
+ */
+const listenToReorderedLists = <S extends JsonObjectInput>(
+  node: SnapshotNode<S>,
+  next: S,
+): (() => void) => {
+  const stops: (() => void)[] = [];
+  for (const path of reorderedLists(getSnapshot(node), next)) {
+    // `.` and `..` would resolve to another node.
+    if (path.some((key) => key === "." || key === "..")) continue;
+    const list: unknown = tryResolve(
+      node,
+      path.map((key) => "/" + escapeJsonPath(String(key))).join(""),
+    );
+    if (isStateTreeNode(list)) stops.push(onPatch(list, () => {}));
+  }
+  return () => {
+    for (const stop of stops) stop();
+  };
+};
+
 class MobxStateTreeAdapter<
   S extends JsonObjectInput,
 > implements StoreAdapter<S> {
@@ -83,7 +158,12 @@ class MobxStateTreeAdapter<
         }
       }
     }
-    applySnapshot(this.node, state);
+    const stop = listenToReorderedLists(this.node, state);
+    try {
+      applySnapshot(this.node, state);
+    } finally {
+      stop();
+    }
   }
 
   /**
