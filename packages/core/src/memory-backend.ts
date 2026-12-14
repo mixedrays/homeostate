@@ -56,7 +56,15 @@ export const createMemoryBackend = (
     receive: (next) => {
       state = toStored(next);
       revision++;
-      listeners.forEach((listener) => listener());
+      let failed: { error: unknown } | undefined;
+      for (const listener of listeners) {
+        try {
+          listener();
+        } catch (error) {
+          failed ??= { error };
+        }
+      }
+      if (failed) throw failed.error;
     },
   };
 };

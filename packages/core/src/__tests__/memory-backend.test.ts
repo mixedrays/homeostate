@@ -36,4 +36,32 @@ describe("createMemoryBackend", () => {
     expect(second).toHaveBeenCalledTimes(1);
     expect(backend.read()).toEqual({ a: [1] });
   });
+
+  it("notifies every subscriber when one throws, then rethrows the first error", () => {
+    const backend = createMemoryBackend();
+    const last = vi.fn();
+    backend.subscribe(() => {
+      throw new Error("first");
+    });
+    backend.subscribe(() => {
+      throw new Error("second");
+    });
+    backend.subscribe(last);
+
+    expect(() => backend.receive({ x: 1 })).toThrow("first");
+    expect(last).toHaveBeenCalledTimes(1);
+    expect(backend.read()).toEqual({ x: 1 });
+  });
+
+  it("skips a subscriber that an earlier one unsubscribed during receive", () => {
+    const backend = createMemoryBackend();
+    const later = vi.fn();
+    let unsubscribeLater = () => {};
+    backend.subscribe(() => unsubscribeLater());
+    unsubscribeLater = backend.subscribe(later);
+
+    backend.receive({ x: 1 });
+
+    expect(later).not.toHaveBeenCalled();
+  });
 });
