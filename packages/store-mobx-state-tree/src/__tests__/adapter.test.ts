@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { reaction } from "mobx";
-import { getSnapshot, types } from "mobx-state-tree";
+import { getSnapshot, onSnapshot, types } from "mobx-state-tree";
 import { createSyncEngine } from "@homeostate/core";
 import {
   createMemoryBackend,
@@ -184,6 +184,133 @@ describe("MobxStateTreeAdapter", () => {
 
     backend.receive({ todos: [], filter: "all" });
     expect(store.todos).toHaveLength(3);
+  });
+});
+
+describe("a remotely reordered list", () => {
+  const size = 1000;
+  const items = Array.from({ length: size }, (_, i) => ({
+    id: String(i),
+    title: `t${i}`,
+    done: false,
+  }));
+
+  const setup = () => {
+    const destroyed: string[] = [];
+    const Item = Todo.actions((self) => ({
+      beforeDestroy() {
+        destroyed.push(self.id);
+      },
+    }));
+    const store = types
+      .model("ItemStore", { todos: types.array(Item) })
+      .create({ todos: items });
+    const backend = createMemoryBackend();
+    createSyncEngine({
+      backend,
+      adapter: createMobxStateTreeAdapter(store),
+    }).connect();
+    return { store, backend, destroyed, before: [...store.todos] };
+  };
+
+  it("keeps every node when an item moves to the end", () => {
+    const { store, backend, destroyed, before } = setup();
+
+    backend.receive({ todos: [...items.slice(1), items[0]] });
+
+    expect(getSnapshot(store).todos.map((todo) => todo.id)).toEqual([
+      ...items.slice(1).map((todo) => todo.id),
+      "0",
+    ]);
+    expect(
+      store.todos.filter((todo, i) => todo !== before[(i + 1) % size]),
+    ).toHaveLength(0);
+    expect(destroyed).toEqual([]);
+  });
+
+  it("keeps every node when two items swap", () => {
+    const { store, backend, destroyed, before } = setup();
+    const swapped = [items[size - 1], ...items.slice(1, -1), items[0]];
+
+    backend.receive({ todos: swapped });
+
+    expect(store.todos[0]).toBe(before[size - 1]);
+    expect(store.todos[size - 1]).toBe(before[0]);
+    expect(destroyed).toEqual([]);
+  });
+
+  it("keeps the node of a moved item that also changed, and applies the change", () => {
+    const { store, backend, destroyed, before } = setup();
+
+    backend.receive({
+      todos: [{ ...items[size - 1], done: true }, ...items.slice(0, -1)],
+    });
+
+    expect(store.todos[0]).toBe(before[size - 1]);
+    expect(store.todos[0].done).toBe(true);
+    expect(store.todos[1]).toBe(before[0]);
+    expect(destroyed).toEqual([]);
+  });
+
+  it("notifies once per remote change", () => {
+    const { store, backend } = setup();
+    const notified = vi.fn();
+    const stop = onSnapshot(store, notified);
+
+    backend.receive({ todos: [...items.slice(1), items[0]] });
+
+    expect(notified).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  describe("nested in a list whose length changes", () => {
+    const Tag = types.model("Tag", { id: types.identifier });
+    const Card = types.model("Card", {
+      id: types.identifier,
+      tags: types.array(Tag),
+    });
+    const cards = ["a", "b", "c", "d"].map((id) => ({
+      id,
+      tags: ["x", "y", "z"].map((tag) => ({ id: `${id}${tag}` })),
+    }));
+    // Card "c", its tags rotated
+    const [x, y, z] = cards[2].tags;
+    const rotated = { id: "c", tags: [z, x, y] };
+
+    const setupBoard = () => {
+      const store = types
+        .model("Board", { cards: types.array(Card) })
+        .create({ cards });
+      const backend = createMemoryBackend();
+      createSyncEngine({
+        backend,
+        adapter: createMobxStateTreeAdapter(store),
+      }).connect();
+      const tags = [...store.cards[2].tags];
+      return { store, backend, kept: [tags[2], tags[0], tags[1]] };
+    };
+
+    it("keeps the nodes of a list reordered in an item after a removed one", () => {
+      const { store, backend, kept } = setupBoard();
+
+      backend.receive({ cards: [cards[1], rotated, cards[3]] });
+
+      expect(getSnapshot(store.cards[1]).tags).toEqual(rotated.tags);
+      expect(
+        store.cards[1].tags.filter((tag, i) => tag !== kept[i]),
+      ).toHaveLength(0);
+    });
+
+    it("keeps the nodes of a list reordered in a moved item", () => {
+      const { store, backend, kept } = setupBoard();
+
+      backend.receive({ cards: [rotated, cards[0], cards[3]] });
+
+      expect(getSnapshot(store.cards[0]).tags).toEqual(rotated.tags);
+      expect(
+        store.cards[0].tags.filter((tag, i) => tag !== kept[i]),
+      ).toHaveLength(0);
+    });
   });
 });
 

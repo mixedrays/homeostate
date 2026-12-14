@@ -39,7 +39,7 @@ interface Expectation {
  * `redux`, `zustand`, `jotai` and `tanstack-store` re-render what core changed. `valtio` keeps
  * proxy identity for untouched todos (task 048), so remove costs nothing and move rebuilds one row. `mobx` applies core's edit script in place
  * and `mobx-state-tree` reconciles nodes by identifier, so they match, except MST on `move`,
- * whose arrays reconcile by position.
+ * which keeps even the moved node.
  */
 const expectations: Expectation[] = [
   {
@@ -93,14 +93,14 @@ const expectations: Expectation[] = [
     },
   },
   // Core rebuilds the moved row and nothing else, which is its one wasted render: the edit
-  // script pairs the delete with an insert, and the inserted todo is a fresh node. MST rebuilds
-  // the whole list because it pairs snapshot to node by index rather than by identifier.
+  // script pairs the delete with an insert, and the inserted todo is a fresh node. MST matches
+  // the inserted todo to its node by identifier, so no row re-renders.
   {
     scenario: move,
     rows: {
       redux: 1,
       zustand: 1,
-      "mobx-state-tree": SIZE,
+      "mobx-state-tree": 0,
       mobx: 1,
       jotai: 1,
       valtio: 1,

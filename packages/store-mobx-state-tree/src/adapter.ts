@@ -1,9 +1,14 @@
 import {
   applySnapshot,
+  getIdentifier,
   getSnapshot,
   getType,
+  isMapType,
+  isStateTreeNode,
+  onPatch,
   onSnapshot,
   typecheck,
+  type IAnyStateTreeNode,
   type IAnyType,
   type IStateTreeNode,
   type IType,
@@ -54,6 +59,116 @@ export interface MobxStateTreeAdapterOptions {
     | ((errors: SnapshotValidationError[], snapshot: unknown) => void);
 }
 
+const isObject = (value: unknown): value is object =>
+  value !== null && typeof value === "object";
+
+/** `item`'s identifier at `attribute` as MST keeps it, a string; `undefined` without one */
+const identifierIn = (
+  item: unknown,
+  attribute: string | undefined,
+): string | undefined => {
+  const id: unknown =
+    attribute !== undefined && isObject(item)
+      ? (item as Record<string, unknown>)[attribute]
+      : undefined;
+  return typeof id === "string" || typeof id === "number"
+    ? String(id)
+    : undefined;
+};
+
+/** The state tree node of `node` at `key`, if it holds one */
+const childNode = (
+  node: IAnyStateTreeNode,
+  key: string | number,
+): IAnyStateTreeNode | undefined => {
+  const child: unknown = isMapType(getType(node))
+    ? (node as unknown as Map<string, unknown>).get(String(key))
+    : (node as Record<string | number, unknown>)[key];
+  return isStateTreeNode(child) ? child : undefined;
+};
+
+/**
+ * Adds to `found` the lists under `node` whose items `next` reorders, `current` being `node`'s
+ * snapshot. Walks only what changed, as `next` keeps every unchanged object of `current`.
+ */
+const findReorderedLists = (
+  node: IAnyStateTreeNode,
+  current: unknown,
+  next: unknown,
+  found: IAnyStateTreeNode[],
+): void => {
+  if (current === next || !isObject(current) || !isObject(next)) return;
+  const visit = (key: string | number, from: unknown, to: unknown): void => {
+    if (from === to) return;
+    const child = childNode(node, key);
+    if (child) findReorderedLists(child, from, to, found);
+  };
+  if (!Array.isArray(current) || !Array.isArray(next)) {
+    if (Array.isArray(current) || Array.isArray(next)) return;
+    const before = current as Record<string, unknown>;
+    for (const [key, value] of Object.entries(next))
+      visit(key, before[key], value);
+    return;
+  }
+  const items = node as unknown as readonly unknown[];
+  if (current.length === next.length) {
+    const changed: number[] = [];
+    for (let i = 0; i < current.length; i++) {
+      if (current[i] === next[i]) continue;
+      const item = items[i];
+      const id = isStateTreeNode(item) ? getIdentifier(item) : null;
+      // Without an identifier, MST recreates a changed item in any case.
+      if (id === null) continue;
+      if (identifierIn(next[i], getType(item).identifierAttribute) !== id) {
+        // The listener covers the lists under this one too.
+        found.push(node);
+        return;
+      }
+      changed.push(i);
+    }
+    for (const i of changed) visit(i, current[i], next[i]);
+    return;
+  }
+  // MST matches the items of a list whose length changes by identifier: pair each changed item.
+  const kept = new Set<unknown>(next);
+  const indexOf = new Map<string, number>();
+  const attributes = new Set<string | undefined>();
+  for (let i = 0; i < current.length; i++) {
+    if (kept.has(current[i])) continue;
+    const item = items[i];
+    const id = isStateTreeNode(item) ? getIdentifier(item) : null;
+    if (id === null) continue;
+    indexOf.set(id, i);
+    attributes.add(getType(item).identifierAttribute);
+  }
+  if (indexOf.size === 0) return;
+  for (const item of next)
+    for (const attribute of attributes) {
+      const id = identifierIn(item, attribute);
+      const i = id === undefined ? undefined : indexOf.get(id);
+      if (i !== undefined) visit(i, current[i], item);
+    }
+};
+
+/**
+ * MST 7.4 and 8.0 apply a snapshot to an array of unchanged length index by index, so after a
+ * reorder each index gets another identifier and every node there is destroyed and recreated.
+ * While the array or a parent has a patch listener, they match children by identifier instead, as
+ * MST 9 does for a reorder. So a no-op listener goes on each list `next` reorders, for the time of
+ * the apply.
+ */
+const listenToReorderedLists = <S extends JsonObjectInput>(
+  node: SnapshotNode<S>,
+  next: S,
+): (() => void) => {
+  const lists: IAnyStateTreeNode[] = [];
+  findReorderedLists(node, getSnapshot(node), next, lists);
+  const stops = lists.map((list) => onPatch(list, () => {}));
+  return () => {
+    for (const stop of stops) stop();
+  };
+};
+
 class MobxStateTreeAdapter<
   S extends JsonObjectInput,
 > implements StoreAdapter<S> {
@@ -83,7 +198,12 @@ class MobxStateTreeAdapter<
         }
       }
     }
-    applySnapshot(this.node, state);
+    const stop = listenToReorderedLists(this.node, state);
+    try {
+      applySnapshot(this.node, state);
+    } finally {
+      stop();
+    }
   }
 
   /**

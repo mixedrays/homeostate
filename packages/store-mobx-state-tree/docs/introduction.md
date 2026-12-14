@@ -64,7 +64,7 @@ reconciles with the room.
 
 The helper syncs the node's snapshot: local changes go to the backend once per action, and remote
 changes are applied with `applySnapshot`, so instances with an identifier are reconciled in place
-instead of being recreated. Pass the root instance, or any subtree node to sync only that part. The
+instead of being recreated, also when a peer reorders a list. Pass the root instance, or any subtree node to sync only that part. The
 snapshot must be an object, as a model's or a map's is: an array node, such as `store.todos`, fails
 to compile, and `connect()` throws a `TypeError` for one. Sync the model that holds the array, or
 wrap the array in a model of its own:
