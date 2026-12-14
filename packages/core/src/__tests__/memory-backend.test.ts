@@ -39,17 +39,17 @@ describe("createMemoryBackend", () => {
 
   it("notifies every subscriber when one throws, then rethrows the first error", () => {
     const backend = createMemoryBackend();
-    const last = vi.fn();
-    backend.subscribe(() => {
-      throw new Error("first");
-    });
-    backend.subscribe(() => {
-      throw new Error("second");
-    });
-    backend.subscribe(last);
+    const calls: string[] = [];
+    const throwing = (name: string) => () => {
+      calls.push(name);
+      throw new Error(name);
+    };
+    backend.subscribe(throwing("first"));
+    backend.subscribe(throwing("second"));
+    backend.subscribe(() => calls.push("third"));
 
     expect(() => backend.receive({ x: 1 })).toThrow("first");
-    expect(last).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(["first", "second", "third"]);
     expect(backend.read()).toEqual({ x: 1 });
   });
 
