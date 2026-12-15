@@ -53,6 +53,10 @@ edits alike. An edit not committed yet is picked up when the store next changes:
 applies it first, merged with that change, as it merges a
 [pending remote change](../../core/docs/sync-engine.md#coalescing-remote-changes).
 
+A subscriber that throws does not stop the others from hearing a change. loro-crdt reports its
+error as an unhandled promise rejection, and so does the backend when it replays an uncommitted
+edit after a write, so pass `onError` to the engine to handle errors it can catch.
+
 Values are stored as `JSON.stringify` stores them; see
 [what synced state may hold](/docs/concepts#store-adapters).
 
