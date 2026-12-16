@@ -302,7 +302,6 @@ const edits: ((state: EditedState, random: Random) => EditedState)[] = [
   (s, r) => ({ ...s, draft: `d${r.int(5)}` }),
 ];
 
-/** What `act` throws, as a list. */
 const thrownBy = async (act: () => void): Promise<unknown[]> => {
   try {
     act();

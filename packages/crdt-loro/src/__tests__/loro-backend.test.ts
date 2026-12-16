@@ -41,9 +41,8 @@ const fill = (container: LoroMap | LoroList, value: object): void => {
 };
 
 /**
- * Runs `act`, returns what the process reports as unhandled rejections after it. loro-crdt does
- * not throw a subscriber's error: it rejects a promise, so the harness swaps the process's
- * listeners and waits one tick.
+ * Runs `act`, returns what the process reports as unhandled rejections in the 10 ms after it.
+ * loro-crdt does not throw a subscriber's error: it rejects a promise.
  */
 const rejectionsDuring = async (act: () => void): Promise<unknown[]> => {
   const rejections: unknown[] = [];
