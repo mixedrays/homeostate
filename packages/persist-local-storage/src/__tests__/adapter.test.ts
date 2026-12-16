@@ -103,8 +103,11 @@ describe("createLocalStorageAdapter with an unreadable entry", () => {
     const text = '{"next":2,"updates":[[1,"!!not base64!!"]]}';
     localStorage.setItem("homeostate:doc", text);
 
-    await expect(createLocalStorageAdapter().load("doc")).rejects.toThrow(
-      '"homeostate:doc"',
+    await expect(createLocalStorageAdapter().load("doc")).rejects.toMatchObject(
+      {
+        message: expect.stringContaining('"homeostate:doc"'),
+        cause: expect.objectContaining({ name: "InvalidCharacterError" }),
+      },
     );
     expect(localStorage.getItem("homeostate:doc")).toBe(text);
   });
@@ -167,6 +170,7 @@ describe("createLocalStorageAdapter with createPersistence", () => {
       status: "failed",
       error: expect.objectContaining({
         message: expect.stringContaining('"homeostate:todos"'),
+        cause: expect.any(SyntaxError),
       }),
     });
     expect(localStorage.getItem("homeostate:todos")).toBe("{ not json");
