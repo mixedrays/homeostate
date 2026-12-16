@@ -40,6 +40,27 @@ const fill = (container: LoroMap | LoroList, value: object): void => {
   });
 };
 
+/**
+ * Runs `act`, returns what the process reports as unhandled rejections after it. loro-crdt does
+ * not throw a subscriber's error: it rejects a promise, so the harness swaps the process's
+ * listeners and waits one tick.
+ */
+const rejectionsDuring = async (act: () => void): Promise<unknown[]> => {
+  const rejections: unknown[] = [];
+  const collect = (reason: unknown) => rejections.push(reason);
+  const listeners = process.listeners("unhandledRejection");
+  process.removeAllListeners("unhandledRejection");
+  process.on("unhandledRejection", collect);
+  try {
+    act();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  } finally {
+    process.off("unhandledRejection", collect);
+    listeners.forEach((l) => process.on("unhandledRejection", l));
+  }
+  return rejections;
+};
+
 describeCrdtBackend("createLoroBackend", {
   createDoc: (id) => {
     const doc = new LoroDoc();
@@ -56,6 +77,7 @@ describeCrdtBackend("createLoroBackend", {
     doc.getMap(NAME).set(key, value);
     doc.commit();
   },
+  listenerErrors: rejectionsDuring,
   storeForeignContainers: (doc, key, value) => {
     fill(doc.getMap(NAME), { [key]: value });
     doc.commit();
@@ -92,23 +114,6 @@ describe("createLoroBackend", () => {
   });
 
   describe("a subscriber that throws while an uncommitted edit is reported", () => {
-    /** Runs `act`, returns what the process reports as unhandled rejections after it. */
-    const rejectionsDuring = async (act: () => void): Promise<unknown[]> => {
-      const rejections: unknown[] = [];
-      const collect = (reason: unknown) => rejections.push(reason);
-      const listeners = process.listeners("unhandledRejection");
-      process.removeAllListeners("unhandledRejection");
-      process.on("unhandledRejection", collect);
-      try {
-        act();
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      } finally {
-        process.off("unhandledRejection", collect);
-        listeners.forEach((l) => process.on("unhandledRejection", l));
-      }
-      return rejections;
-    };
-
     it("does not stop later subscribers or fail the write", async () => {
       const doc = new LoroDoc();
       const backend = createLoroBackend(doc, NAME);

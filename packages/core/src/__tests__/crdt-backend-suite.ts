@@ -51,6 +51,11 @@ export interface CrdtBackendHarness<D> {
   /** Store `value` under `key` of the synced subtree as other code on this replica would */
   storeForeign?: (doc: D, key: string, value: unknown) => void;
   /**
+   * Runs `act`, in which a subscriber throws, and resolves with the errors that reached the app,
+   * however this backend reports them. Defaults to what `act` throws.
+   */
+  listenerErrors?: (act: () => void) => Promise<unknown[]>;
+  /**
    * Like `storeForeign`, but building the library's own containers for `value`'s objects and
    * arrays, at any depth, as other code using the library's container API would. Every key is
    * stored, `__proto__` included.
@@ -297,6 +302,16 @@ const edits: ((state: EditedState, random: Random) => EditedState)[] = [
   (s, r) => ({ ...s, draft: `d${r.int(5)}` }),
 ];
 
+/** What `act` throws, as a list. */
+const thrownBy = async (act: () => void): Promise<unknown[]> => {
+  try {
+    act();
+  } catch (error) {
+    return [error];
+  }
+  return [];
+};
+
 /**
  * Scenarios every `CrdtBackend` must pass, alone and through the sync engine: `read()` matches
  * what was written, as JSON would store it, and replicas that exchange their documents converge.
@@ -311,6 +326,7 @@ export const describeCrdtBackend = <D>(
     exchange,
     onLocalUpdate,
     storeForeign,
+    listenerErrors = thrownBy,
     storeForeignContainers,
     containerId,
     isText,
@@ -327,7 +343,7 @@ export const describeCrdtBackend = <D>(
     const label =
       reason === undefined ? title : `${title} (known failure: ${reason})`;
     return {
-      run: (fn: () => void) => test(label, fn),
+      run: (fn: () => void | Promise<void>) => test(label, fn),
       each: <T extends unknown[]>(
         cases: T[],
         fn: (...args: NoInfer<T>) => void,
@@ -865,6 +881,25 @@ export const describeCrdtBackend = <D>(
         storeForeign(doc, "count", 1);
 
         expect(onRemoteChange).not.toHaveBeenCalled();
+      });
+
+      scenario("notifies every subscriber when one throws").run(async () => {
+        const doc = createDoc();
+        const watched = backend(doc);
+        const error = new Error("rejected");
+        watched.subscribe(() => {
+          throw error;
+        });
+        const onRemoteChange = vi.fn();
+        watched.subscribe(onRemoteChange);
+
+        const errors = await listenerErrors(() =>
+          storeForeign(doc, "count", 1),
+        );
+
+        expect(onRemoteChange).toHaveBeenCalledTimes(1);
+        expect(watched.read()).toEqual({ count: 1 });
+        expect(errors).toEqual([error]);
       });
 
       // One scenario per kind, since a backend may fail some kinds and not others.
