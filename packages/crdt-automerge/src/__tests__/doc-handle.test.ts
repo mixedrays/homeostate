@@ -29,9 +29,38 @@ const createDocHandle = (id?: number): DocHandle<Root> => {
   return handle;
 };
 
+/**
+ * Runs `fn` and then the timers it set, returning what those threw. automerge-repo and the
+ * backend throw a listener's error from a timer, where it is uncaught, so no caller sees it.
+ */
+const timerErrors = (fn: () => void): unknown[] => {
+  const callbacks: (() => void)[] = [];
+  const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+    callback: () => void,
+  ) => {
+    callbacks.push(callback);
+    return 0;
+  }) as unknown as typeof setTimeout);
+  try {
+    fn();
+  } finally {
+    spy.mockRestore();
+  }
+  const errors: unknown[] = [];
+  for (const callback of callbacks) {
+    try {
+      callback();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  return errors;
+};
+
 describeCrdtBackend("createAutomergeBackend with a DocHandle", {
   createDoc: createDocHandle,
   backend: (handle, options) => createAutomergeBackend(handle, NAME, options),
+  listenerErrors: async (act) => timerErrors(act),
   exchange: (a, b) => {
     b.merge(a);
     a.merge(b);
@@ -128,34 +157,6 @@ describe("createAutomergeBackend with DocHandles of two repos", () => {
 });
 
 describe("createAutomergeBackend with a DocHandle whose listener throws", () => {
-  /**
-   * Runs `fn` and then the timers it set, returning what those threw. automerge-repo and the
-   * backend throw a listener's error from a timer, where it is uncaught, so no caller sees it.
-   */
-  const timerErrors = (fn: () => void): unknown[] => {
-    const callbacks: (() => void)[] = [];
-    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
-      callback: () => void,
-    ) => {
-      callbacks.push(callback);
-      return 0;
-    }) as unknown as typeof setTimeout);
-    try {
-      fn();
-    } finally {
-      spy.mockRestore();
-    }
-    const errors: unknown[] = [];
-    for (const callback of callbacks) {
-      try {
-        callback();
-      } catch (error) {
-        errors.push(error);
-      }
-    }
-    return errors;
-  };
-
   /** A change to `handle`'s document made by another peer. */
   const remoteChange = (handle: DocHandle<Root>, change: A.ChangeFn<Root>) =>
     A.change(A.clone(handle.doc(), actor(0xbb)), change);
