@@ -80,14 +80,15 @@ const homeostateImpl = <T extends JsonObjectInput>(
   }
   const { backend, connect = "auto", ...config } = options;
   return (set, get, api) => {
-    const initialState = creator(set, get, api);
-    // Set by an inner `persist` as `creator` ran; an outer one is rejected below.
-    const persistApi = (api as { persist?: PersistApi }).persist;
     const engine = createSyncEngine({
       ...config,
       backend,
       adapter: createZustandAdapter(api),
     });
+    /** Whether `creator` is running: the store has no state to connect yet. */
+    let creating = true;
+    /** Whether to connect once created; `connect()` and `disconnect()` in `creator` set it. */
+    let connectOnCreate = connect === "auto";
     /** Cancels a connect waiting for hydration; a no-op once it ran or was cancelled. */
     let stopWaiting: (() => void) | undefined;
     /** Whether the waiting connect resumes a store that a rehydrate disconnected. */
@@ -97,9 +98,14 @@ const homeostateImpl = <T extends JsonObjectInput>(
       stopWaiting = undefined;
       resumingRehydrated = false;
     };
-    /** Connects, or waits until `persist` has hydrated the store, so the room wins over it. */
+    /**
+     * Connects, or waits until `persist` has hydrated the store, so the room wins over it.
+     * Called in `creator`, connects once the store is created.
+     */
     const connectWhenHydrated = (): void => {
-      if (persistApi === undefined || persistApi.hasHydrated()) {
+      if (creating) {
+        connectOnCreate = true;
+      } else if (persistApi === undefined || persistApi.hasHydrated()) {
         cancelWaiting();
         engine.connect();
       } else if (stopWaiting === undefined) {
@@ -113,10 +119,22 @@ const homeostateImpl = <T extends JsonObjectInput>(
       ...engine,
       connect: connectWhenHydrated,
       disconnect: () => {
+        if (creating) connectOnCreate = false;
         cancelWaiting();
         engine.disconnect();
       },
     };
+
+    const defaultGetInitialState = api.getInitialState;
+    const initialState = creator(set, get, api);
+    creating = false;
+    // Set by an inner `persist` as `creator` ran; an outer one is rejected below.
+    const persistApi = (api as { persist?: PersistApi }).persist;
+    // Zustand reports the state the middleware returns, which is the room's once connected.
+    // Report the creator's instead, as `persist` does when it overrides this.
+    if (api.getInitialState === defaultGetInitialState) {
+      api.getInitialState = () => initialState;
+    }
 
     if (persistApi === undefined) {
       rejectOuterPersist(api, engine);
@@ -149,7 +167,7 @@ const homeostateImpl = <T extends JsonObjectInput>(
         });
       };
     }
-    if (connect === "manual") return initialState;
+    if (!connectOnCreate) return initialState;
     if (persistApi !== undefined && !persistApi.hasHydrated()) {
       connectWhenHydrated();
       return initialState;

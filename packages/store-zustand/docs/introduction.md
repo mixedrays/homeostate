@@ -47,6 +47,13 @@ const useCounter = create<CounterState>()(
 useCounter.homeostate.disconnect(); // stop syncing
 ```
 
+The creator gets the engine as `api.homeostate` too. The store has no state until the creator
+returns, so `connect()` or `disconnect()` called there takes effect once the store is created.
+
+`store.getInitialState()` returns the creator's state, as with `persist`, not the room's state the
+store connected to. `store.setState(store.getInitialState(), true)` resets the store to its
+defaults, and the reset syncs to the room.
+
 The second argument holds the options, as in Zustand's own middlewares:
 
 | Option                                                  | Default  | Description                                                                                                    |
