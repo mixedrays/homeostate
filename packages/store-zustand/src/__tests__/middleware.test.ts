@@ -362,7 +362,7 @@ describe("homeostate middleware during creation", () => {
       homeostate(
         persist(
           (_set, _get, api) => {
-            (api as unknown as { homeostate: SyncEngine }).homeostate.connect();
+            api.homeostate.connect();
             return { count: 0 };
           },
           { name: "c", storage: createJSONStorage(() => storage) },

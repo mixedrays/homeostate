@@ -85,9 +85,8 @@ const homeostateImpl = <T extends JsonObjectInput>(
       backend,
       adapter: createZustandAdapter(api),
     });
-    /** Whether `creator` is running: the store has no state to connect yet. */
+    /** Until `creator` returns, the store has no state to connect. */
     let creating = true;
-    /** Whether to connect once created; `connect()` and `disconnect()` in `creator` set it. */
     let connectOnCreate = connect === "auto";
     /** Cancels a connect waiting for hydration; a no-op once it ran or was cancelled. */
     let stopWaiting: (() => void) | undefined;
@@ -98,10 +97,7 @@ const homeostateImpl = <T extends JsonObjectInput>(
       stopWaiting = undefined;
       resumingRehydrated = false;
     };
-    /**
-     * Connects, or waits until `persist` has hydrated the store, so the room wins over it.
-     * Called in `creator`, connects once the store is created.
-     */
+    /** Connects, or waits until `persist` has hydrated the store, so the room wins over it. */
     const connectWhenHydrated = (): void => {
       if (creating) {
         connectOnCreate = true;
