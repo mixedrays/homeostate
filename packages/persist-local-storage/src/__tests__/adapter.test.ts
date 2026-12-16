@@ -71,6 +71,48 @@ describe("createLocalStorageAdapter", () => {
   });
 });
 
+describe("createLocalStorageAdapter with an unreadable entry", () => {
+  beforeEach(() => localStorage.clear());
+
+  it.each([
+    ["invalid JSON", "not json"],
+    ["a wrong-shaped value", "{}"],
+    ["a non-array updates field", '{"next":1,"updates":{}}'],
+    ["a malformed pair", '{"next":1,"updates":[["a","AQ=="]]}'],
+    ["null", "null"],
+  ])("rejects every call but clear for %s, and keeps it", async (_, text) => {
+    localStorage.setItem("app:doc", text);
+    const storage = createLocalStorageAdapter({ prefix: "app:" });
+    const named = { message: expect.stringContaining('"app:doc"') };
+
+    await expect(storage.load("doc")).rejects.toMatchObject(named);
+    await expect(
+      storage.append("doc", new Uint8Array([1])),
+    ).rejects.toMatchObject(named);
+    await expect(
+      storage.compact("doc", new Uint8Array([2]), 0),
+    ).rejects.toMatchObject(named);
+    expect(localStorage.getItem("app:doc")).toBe(text);
+
+    await storage.clear("doc");
+    await storage.append("doc", new Uint8Array([3]));
+    expect((await storage.load("doc")).updates).toEqual([new Uint8Array([3])]);
+  });
+
+  it("rejects load naming the key for a damaged base64 update", async () => {
+    const text = '{"next":2,"updates":[[1,"!!not base64!!"]]}';
+    localStorage.setItem("homeostate:doc", text);
+
+    await expect(createLocalStorageAdapter().load("doc")).rejects.toMatchObject(
+      {
+        message: expect.stringContaining('"homeostate:doc"'),
+        cause: expect.objectContaining({ name: "InvalidCharacterError" }),
+      },
+    );
+    expect(localStorage.getItem("homeostate:doc")).toBe(text);
+  });
+});
+
 /** A document of strings, stored as JSON arrays; `apply` throws for anything else. */
 const createListDoc = (initial: string[] = []) => {
   const items = new Set(initial);
@@ -126,7 +168,10 @@ describe("createLocalStorageAdapter with createPersistence", () => {
 
     expect(loaded).toEqual({
       status: "failed",
-      error: expect.any(SyntaxError),
+      error: expect.objectContaining({
+        message: expect.stringContaining('"homeostate:todos"'),
+        cause: expect.any(SyntaxError),
+      }),
     });
     expect(localStorage.getItem("homeostate:todos")).toBe("{ not json");
   });

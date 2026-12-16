@@ -37,6 +37,19 @@ interface Log {
   updates: [version: number, update: string][];
 }
 
+const isLog = (value: unknown): value is Log =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as Log).next === "number" &&
+  Array.isArray((value as Log).updates) &&
+  (value as Log).updates.every(
+    (entry) =>
+      Array.isArray(entry) &&
+      entry.length === 2 &&
+      typeof entry[0] === "number" &&
+      typeof entry[1] === "string",
+  );
+
 const webLocks = (): LockManager | undefined =>
   typeof navigator === "undefined" ? undefined : navigator.locks;
 
@@ -62,9 +75,30 @@ export const createLocalStorageAdapter = (
   const { prefix = "homeostate:", coordination = "locks" } = options;
   const storage = (): Storage => options.storage ?? localStorage;
 
+  const unreadable = (key: string, reason: string): Error =>
+    new Error(
+      `@homeostate/persist-local-storage: the entry "${prefix}${key}" is unreadable (${reason}). ` +
+        `It is left as is until clear() removes it.`,
+    );
+
   const read = (key: string): Log => {
     const text = storage().getItem(prefix + key);
-    return text === null ? { next: 1, updates: [] } : (JSON.parse(text) as Log);
+    if (text === null) return { next: 1, updates: [] };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      throw Object.assign(
+        unreadable(key, `invalid JSON: ${(error as Error).message}`),
+        { cause: error },
+      );
+    }
+    if (!isLog(parsed))
+      throw unreadable(
+        key,
+        "expected { next: number, updates: [version, base64][] }",
+      );
+    return parsed;
   };
 
   const write = (key: string, log: Log): void => {
@@ -98,7 +132,16 @@ export const createLocalStorageAdapter = (
     load: async (key): Promise<StoredUpdates> => {
       const { updates } = read(key);
       return {
-        updates: updates.map(([, update]) => fromBase64(update)),
+        updates: updates.map(([, update]) => {
+          try {
+            return fromBase64(update);
+          } catch (error) {
+            throw Object.assign(
+              unreadable(key, "an update is not valid base64"),
+              { cause: error },
+            );
+          }
+        }),
         version: updates.length > 0 ? updates[updates.length - 1][0] : 0,
       };
     },
