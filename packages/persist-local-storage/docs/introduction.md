@@ -83,12 +83,11 @@ the key writes it again with its next update, starting a new log.
 
 ## Unreadable entries
 
-An entry that is not a stored log, such as invalid JSON, a truncated entry or a value another
-library stored under the key, is left as it is: `load`, `append` and `compact` reject with an
-error naming the entry, so `whenLoaded` resolves with
-[`"failed"`](/docs/persistence#checking-what-was-restored) and no update is stored until
-[`clear()`](../../core/docs/persistence.md#clear) removes it. An update that is not valid base64
-makes `load` reject the same way.
+An entry that is not a stored log, such as invalid JSON or a value another library stored under
+the key, is left as it is: `load`, `append` and `compact` reject with an error naming the entry,
+so `whenLoaded` resolves with [`"failed"`](/docs/persistence#checking-what-was-restored) and no
+update is stored until [`clear()`](../../core/docs/persistence.md#clear) removes it. An update
+that is not valid base64 makes `load` reject the same way.
 
 ## Limits
 
