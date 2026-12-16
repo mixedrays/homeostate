@@ -18,7 +18,7 @@ import {
   type Unsubscribe,
 } from "@homeostate/core";
 import { toPlainMap } from "./mapping.js";
-import { createYjsOps } from "./patching.js";
+import { planYjsEdits } from "./patching.js";
 import { copyJson, createHold, hasGap } from "./pending.js";
 
 export interface YjsBackendOptions {
@@ -200,8 +200,6 @@ export function createYjsBackend(
     counted.gap === transactions.gaps ? counted.opened : counted.count,
   );
 
-  const ops = createYjsOps(text);
-
   const backend = createCrdtBackend({
     read: () => {
       assertPresent(map);
@@ -212,7 +210,12 @@ export function createYjsBackend(
       return value;
     },
 
-    transact: (edit) => doc.transact(() => edit(map, ops), origin),
+    // Planned outside the transaction, so a write that throws leaves the document alone.
+    transact: (edit) => {
+      const edits = planYjsEdits(text);
+      edit(map, edits.ops);
+      doc.transact(edits.apply, origin);
+    },
 
     watch: (onChange): Unsubscribe => {
       const untrack = hold.track();
