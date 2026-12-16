@@ -28,7 +28,7 @@ export const toSharedType = (
   if (value === null || typeof value !== "object") return value;
   if (depth > MAX_DEPTH)
     throw new RangeError(
-      `Cannot store a value nested more than ${MAX_DEPTH} maps and arrays deep in a Yjs document`,
+      `Cannot store a value nested more than ${MAX_DEPTH} maps and arrays below the synced map`,
     );
   return Array.isArray(value)
     ? arrayToYArray(value, path, text, depth)

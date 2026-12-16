@@ -69,7 +69,7 @@ export const planYjsEdits = (text?: TextPolicy): YjsEdits => {
         let index = key as number;
         const planned = splices.get(array) ?? [];
         for (let i = planned.length - 1; i >= 0; i--) {
-          const { index: at, deleteCount, inserted } = planned[i]!;
+          const { index: at, deleteCount, inserted } = planned[i];
           if (index < at) continue;
           if (index < at + inserted.length) return inserted[index - at];
           index += deleteCount - inserted.length;

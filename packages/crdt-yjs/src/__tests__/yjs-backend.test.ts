@@ -242,7 +242,7 @@ describe("a write that throws", () => {
       [{ id: "x" }, { id: "w" }, { id: "a" }],
       [{ id: "y" }, { id: "x" }, "w", { id: "a", done: true }],
     ],
-  ])("edits the item %s before it moved", (_, list, next) => {
+  ])("edits an item in place after %s before it", (_, list, next) => {
     const { doc, backend } = written({ list });
     const item = at(doc, ["list", list.length - 1]);
 
