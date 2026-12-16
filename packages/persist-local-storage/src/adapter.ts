@@ -37,6 +37,19 @@ interface Log {
   updates: [version: number, update: string][];
 }
 
+const isLog = (value: unknown): value is Log =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as Log).next === "number" &&
+  Array.isArray((value as Log).updates) &&
+  (value as Log).updates.every(
+    (entry) =>
+      Array.isArray(entry) &&
+      entry.length === 2 &&
+      typeof entry[0] === "number" &&
+      typeof entry[1] === "string",
+  );
+
 const webLocks = (): LockManager | undefined =>
   typeof navigator === "undefined" ? undefined : navigator.locks;
 
@@ -64,7 +77,23 @@ export const createLocalStorageAdapter = (
 
   const read = (key: string): Log => {
     const text = storage().getItem(prefix + key);
-    return text === null ? { next: 1, updates: [] } : (JSON.parse(text) as Log);
+    if (text === null) return { next: 1, updates: [] };
+    const unreadable = (reason: string): Error =>
+      new Error(
+        `@homeostate/persist-local-storage: the entry "${prefix}${key}" is unreadable (${reason}). ` +
+          `It is left as is; call clear("${key}") to discard it.`,
+      );
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      throw unreadable(`invalid JSON: ${(error as Error).message}`);
+    }
+    if (!isLog(parsed))
+      throw unreadable(
+        "expected { next: number, updates: [version, base64][] }",
+      );
+    return parsed;
   };
 
   const write = (key: string, log: Log): void => {
@@ -98,7 +127,16 @@ export const createLocalStorageAdapter = (
     load: async (key): Promise<StoredUpdates> => {
       const { updates } = read(key);
       return {
-        updates: updates.map(([, update]) => fromBase64(update)),
+        updates: updates.map(([, update]) => {
+          try {
+            return fromBase64(update);
+          } catch {
+            throw new Error(
+              `@homeostate/persist-local-storage: the entry "${prefix}${key}" holds an update that is not valid base64. ` +
+                `It is left as is; call clear("${key}") to discard it.`,
+            );
+          }
+        }),
         version: updates.length > 0 ? updates[updates.length - 1][0] : 0,
       };
     },
