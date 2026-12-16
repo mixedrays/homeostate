@@ -274,6 +274,110 @@ describe("homeostate middleware", () => {
   });
 });
 
+describe("homeostate middleware during creation", () => {
+  it("exposes the engine to the creator", () => {
+    let seen: SyncEngine | undefined;
+
+    const store = createStore<Count>()(
+      homeostate(
+        (_set, _get, api) => {
+          seen = api.homeostate;
+          return { count: 0 };
+        },
+        { backend: createMemoryBackend() },
+      ),
+    );
+
+    expect(seen).toBe(store.homeostate);
+  });
+
+  it("reports the creator's state as the initial state, not the room's", () => {
+    const store = createStore<Count>()(
+      homeostate(() => ({ count: 1 }), {
+        backend: createMemoryBackend({ count: 7 }),
+      }),
+    );
+
+    expect(store.getState().count).toBe(7);
+    expect(store.getInitialState()).toEqual({ count: 1 });
+  });
+
+  it("reports the creator's state as the initial state under persist", () => {
+    const { storage } = createStorage({ c: persisted(42) }, false);
+
+    const store = createStore<Count>()(
+      homeostate(
+        persist(() => ({ count: 1 }), {
+          name: "c",
+          storage: createJSONStorage(() => storage),
+        }),
+        { backend: createMemoryBackend({ count: 7 }) },
+      ),
+    );
+
+    expect(store.getState().count).toBe(7);
+    expect(store.getInitialState()).toEqual({ count: 1 });
+  });
+
+  it("connects once created when the creator calls connect()", () => {
+    const room = createMemoryBackend({ count: 7 });
+
+    const store = createStore<Count>()(
+      homeostate(
+        (_set, _get, api) => {
+          api.homeostate.connect();
+          expect(api.homeostate.getStatus().connected).toBe(false);
+          return { count: 0 };
+        },
+        { backend: room, connect: "manual" },
+      ),
+    );
+
+    expect(store.homeostate.getStatus().connected).toBe(true);
+    expect(store.getState().count).toBe(7);
+  });
+
+  it("stays disconnected when the creator calls disconnect()", () => {
+    const room = createMemoryBackend({ count: 7 });
+
+    const store = createStore<Count>()(
+      homeostate(
+        (_set, _get, api) => {
+          api.homeostate.disconnect();
+          return { count: 0 };
+        },
+        { backend: room },
+      ),
+    );
+
+    expect(store.homeostate.getStatus().connected).toBe(false);
+    expect(store.getState().count).toBe(0);
+  });
+
+  it("waits for persist to hydrate when the creator calls connect()", async () => {
+    const room = createMemoryBackend({ count: 7 });
+    const { storage } = createStorage({ c: persisted(42) }, true);
+
+    const store = createStore<Count>()(
+      homeostate(
+        persist(
+          (_set, _get, api) => {
+            api.homeostate.connect();
+            return { count: 0 };
+          },
+          { name: "c", storage: createJSONStorage(() => storage) },
+        ),
+        { backend: room, connect: "manual" },
+      ),
+    );
+    expect(store.homeostate.getStatus().connected).toBe(false);
+    await tick();
+
+    expect(store.homeostate.getStatus().connected).toBe(true);
+    expect(store.getState().count).toBe(7);
+  });
+});
+
 describe("homeostate middleware with persist", () => {
   it("lets a room with state win over state hydrated from async storage", async () => {
     const room = createMemoryBackend({ count: 7 });
