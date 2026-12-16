@@ -41,7 +41,9 @@ The synced state lives in `doc.getMap("shared")`. Attach any Yjs provider, such 
 [y-websocket](https://github.com/yjs/y-websocket), to `doc` for replication.
 
 Values are stored as `JSON.stringify` stores them; see
-[what synced state may hold](/docs/concepts#store-adapters).
+[what synced state may hold](/docs/concepts#store-adapters). They may nest up to 256 maps and
+arrays deep below the synced map; a deeper one makes the write throw a `RangeError`. A write
+that throws, for that or because the `text` policy throws, leaves the document as it was.
 
 ## Map and origin
 

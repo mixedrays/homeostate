@@ -181,6 +181,148 @@ describe("createYjsBackend", () => {
   });
 });
 
+describe("a write that throws", () => {
+  /** A text policy that throws for a string under a key named `bad`. */
+  const text: YjsBackendOptions["text"] = (path) => {
+    if (path.includes("bad")) throw new Error("no strings under bad");
+    return false;
+  };
+
+  /** A backend holding `initial`, and what its document does from then on. */
+  const written = (initial: Record<string, unknown>) => {
+    const doc = new Y.Doc();
+    const backend = createYjsBackend(doc, NAME, { text });
+    backend.write(initial);
+    const onUpdate = vi.fn();
+    doc.on("update", onUpdate);
+    return { doc, backend, onUpdate, revision: backend.revision() };
+  };
+
+  /** `{ leaf: 1 }` inside `depth` maps. */
+  const nested = (depth: number): Record<string, unknown> => {
+    let value: Record<string, unknown> = { leaf: 1 };
+    for (let i = 0; i < depth; i++) value = { c: value };
+    return value;
+  };
+
+  it("leaves the document, its updates and its revision as they were", () => {
+    const { doc, backend, onUpdate, revision } = written({ a: 1, b: 1, c: 1 });
+
+    expect(() => backend.write({ a: 2, b: { bad: "x" }, c: 2 })).toThrow(
+      "no strings under bad",
+    );
+
+    expect(doc.getMap(NAME).toJSON()).toEqual({ a: 1, b: 1, c: 1 });
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(backend.revision()).toBe(revision);
+  });
+
+  it("leaves a list alone when the value that throws follows a splice", () => {
+    const { doc, backend, onUpdate } = written({ list: [1, 2, 3] });
+
+    expect(() => backend.write({ list: [0, 1, 2, 3, { bad: "x" }] })).toThrow();
+
+    expect(doc.getMap(NAME).toJSON()).toEqual({ list: [1, 2, 3] });
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "an insert",
+      [{ id: "x" }, "kept", { id: "a" }],
+      [{ id: "y" }, { id: "z" }, "kept", { id: "a", done: true }],
+    ],
+    [
+      "a delete",
+      [{ id: "x" }, { id: "w" }, "kept", { id: "a" }],
+      [{ id: "y" }, "kept", { id: "a", done: true }],
+    ],
+  ])("edits the item %s before it moved", (_, list, next) => {
+    const { doc, backend } = written({ list });
+    const item = at(doc, ["list", list.length - 1]);
+
+    backend.write({ list: next });
+
+    expect(doc.getMap(NAME).toJSON()).toEqual({ list: next });
+    expect(at(doc, ["list", next.length - 1])).toBe(item);
+  });
+
+  it("reports the failure through the engine and sends peers nothing", () => {
+    const doc = new Y.Doc();
+    const peer = new Y.Doc();
+    replication.onLocalUpdate(doc, (update) => Y.applyUpdate(peer, update));
+    const store = createTestStore<Record<string, unknown>>({
+      a: 1,
+      b: 1,
+      c: 1,
+    });
+    const onError = vi.fn();
+    const engine = createSyncEngine({
+      backend: createYjsBackend(doc, NAME, { text }),
+      adapter: store.adapter,
+      onError,
+    });
+    engine.connect();
+    const onPeerUpdate = vi.fn();
+    peer.on("update", onPeerUpdate);
+
+    store.setState({ a: 2, b: { bad: "x" }, c: 2 });
+
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "no strings under bad" }),
+      "backend",
+    );
+    expect(engine.getStatus().failure).toEqual({
+      error: onError.mock.calls[0]?.[0],
+      source: "backend",
+    });
+    expect(onPeerUpdate).not.toHaveBeenCalled();
+    expect(peer.getMap(NAME).toJSON()).toEqual({ a: 1, b: 1, c: 1 });
+  });
+
+  it("stores maps and arrays nested 256 levels deep", () => {
+    const { doc, backend } = written({ a: 1 });
+
+    backend.write({ a: 1, c: nested(254), d: [nested(254)] });
+
+    expect(doc.getMap(NAME).toJSON()).toEqual({
+      a: 1,
+      c: nested(254),
+      d: [nested(254)],
+    });
+  });
+
+  it.each([
+    ["a map", { c: nested(256) }],
+    ["an array", { d: [nested(255)] }],
+  ])(
+    "throws a RangeError naming the limit for %s nested deeper, leaving the document alone",
+    (_, deep) => {
+      const { doc, backend, onUpdate } = written({ a: 1, c: 1 });
+
+      expect(() => backend.write({ a: 2, ...deep })).toThrow(
+        expect.objectContaining({
+          name: "RangeError",
+          message: expect.stringMatching(/256/),
+        }),
+      );
+
+      expect(doc.getMap(NAME).toJSON()).toEqual({ a: 1, c: 1 });
+      expect(onUpdate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("counts the levels from the synced map, not from the value written", () => {
+    const { backend } = written({ c: nested(200) });
+    const deeper = nested(200);
+    let bottom = deeper;
+    for (let i = 0; i < 200; i++) bottom = bottom.c as Record<string, unknown>;
+    bottom.more = nested(60);
+
+    expect(() => backend.write({ c: deeper })).toThrow(RangeError);
+  });
+});
+
 describe("a removed map", () => {
   /** A replica of `update`, the layout every peer starts from. */
   const replica = (update = layout): Y.Doc => {

@@ -1,23 +1,38 @@
 import * as Y from "yjs";
 import type { JsonObject, TextPolicy } from "@homeostate/core";
 
-type Path = Parameters<TextPolicy>[0];
+export type Path = Parameters<TextPolicy>[0];
 
 /**
- * Converts a plain JSON value at `path` into its shared counterpart: arrays become Y.Arrays,
- * objects Y.Maps, text Y.Texts, and anything else stays. Without `text`, `path` may be any path.
+ * How many maps and arrays deep, counted from the synced map, a write may nest. Integrating a
+ * nested Y.Map or Y.Array recurses about ten calls per level, which overflows the stack from
+ * roughly 700 levels.
+ */
+const MAX_DEPTH = 256;
+
+/**
+ * Converts a plain JSON value at `path`, `depth` maps and arrays below the synced map, into its
+ * shared counterpart: arrays become Y.Arrays, objects Y.Maps, text Y.Texts, and anything else
+ * stays. Without `text`, `path` may be any path.
+ *
+ * @throws {RangeError} For a map or array more than `MAX_DEPTH` levels deep.
  */
 export const toSharedType = (
   value: unknown,
   path: Path,
   text: TextPolicy | undefined,
+  depth: number,
 ): unknown => {
-  if (Array.isArray(value)) return arrayToYArray(value, path, text);
   if (typeof value === "string")
     return text?.(path) === true ? new Y.Text(value) : value;
-  if (value !== null && typeof value === "object")
-    return objectToYMap(value as Record<string, unknown>, path, text);
-  return value;
+  if (value === null || typeof value !== "object") return value;
+  if (depth > MAX_DEPTH)
+    throw new RangeError(
+      `Cannot store a value nested more than ${MAX_DEPTH} maps and arrays deep in a Yjs document`,
+    );
+  return Array.isArray(value)
+    ? arrayToYArray(value, path, text, depth)
+    : objectToYMap(value as Record<string, unknown>, path, text, depth);
 };
 
 /**
@@ -34,10 +49,13 @@ const arrayToYArray = (
   array: unknown[],
   path: Path,
   text: TextPolicy | undefined,
+  depth: number,
 ): Y.Array<unknown> => {
   const yarray = new Y.Array<unknown>();
   yarray.push(
-    array.map((item, i) => toSharedType(item, childPath(path, i, text), text)),
+    array.map((item, i) =>
+      toSharedType(item, childPath(path, i, text), text, depth + 1),
+    ),
   );
   return yarray;
 };
@@ -46,12 +64,13 @@ const objectToYMap = (
   object: Record<string, unknown>,
   path: Path,
   text: TextPolicy | undefined,
+  depth: number,
 ): Y.Map<unknown> => {
   const ymap = new Y.Map<unknown>();
   for (const [property, value] of Object.entries(object))
     ymap.set(
       property,
-      toSharedType(value, childPath(path, property, text), text),
+      toSharedType(value, childPath(path, property, text), text, depth + 1),
     );
   return ymap;
 };
