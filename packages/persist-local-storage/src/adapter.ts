@@ -75,25 +75,27 @@ export const createLocalStorageAdapter = (
   const { prefix = "homeostate:", coordination = "locks" } = options;
   const storage = (): Storage => options.storage ?? localStorage;
 
+  const unreadable = (key: string, reason: string): Error =>
+    new Error(
+      `@homeostate/persist-local-storage: the entry "${prefix}${key}" is unreadable (${reason}). ` +
+        `It is left as is until clear() removes it.`,
+    );
+
   const read = (key: string): Log => {
     const text = storage().getItem(prefix + key);
     if (text === null) return { next: 1, updates: [] };
-    const unreadable = (reason: string): Error =>
-      new Error(
-        `@homeostate/persist-local-storage: the entry "${prefix}${key}" is unreadable (${reason}). ` +
-          `It is left as is; call clear("${key}") to discard it.`,
-      );
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
     } catch (error) {
       throw Object.assign(
-        unreadable(`invalid JSON: ${(error as Error).message}`),
+        unreadable(key, `invalid JSON: ${(error as Error).message}`),
         { cause: error },
       );
     }
     if (!isLog(parsed))
       throw unreadable(
+        key,
         "expected { next: number, updates: [version, base64][] }",
       );
     return parsed;
@@ -135,10 +137,7 @@ export const createLocalStorageAdapter = (
             return fromBase64(update);
           } catch (error) {
             throw Object.assign(
-              new Error(
-                `@homeostate/persist-local-storage: the entry "${prefix}${key}" holds an update that is not valid base64. ` +
-                  `It is left as is; call clear("${key}") to discard it.`,
-              ),
+              unreadable(key, "an update is not valid base64"),
               { cause: error },
             );
           }
