@@ -54,7 +54,14 @@ export const createLoroBackend = (
         if (writing === 0) {
           const missed = [...held];
           held.clear();
-          missed.forEach((onChange) => onChange(false));
+          for (const onChange of missed) {
+            try {
+              onChange(false);
+            } catch (error) {
+              // As loro-crdt reports a subscriber's error: one throw must not stop the rest.
+              void Promise.reject(error);
+            }
+          }
         }
       }
     },

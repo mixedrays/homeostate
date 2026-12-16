@@ -53,6 +53,11 @@ edits alike. An edit not committed yet is picked up when the store next changes:
 applies it first, merged with that change, as it merges a
 [pending remote change](../../core/docs/sync-engine.md#coalescing-remote-changes).
 
+A subscriber that throws does not stop the others from hearing a change, and its error is
+reported as an unhandled promise rejection. The engine's subscriber throws when the store adapter
+rejects remote state, so pass [`onError`](../../core/docs/sync-engine.md#reporting-errors) to the
+engine to handle such errors instead.
+
 Values are stored as `JSON.stringify` stores them; see
 [what synced state may hold](/docs/concepts#store-adapters).
 

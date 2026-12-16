@@ -91,6 +91,70 @@ describe("createLoroBackend", () => {
     expect(backend.read()).toEqual({ count: 5, other: 1 });
   });
 
+  describe("a subscriber that throws while an uncommitted edit is reported", () => {
+    /** Runs `act`, returns what the process reports as unhandled rejections after it. */
+    const rejectionsDuring = async (act: () => void): Promise<unknown[]> => {
+      const rejections: unknown[] = [];
+      const collect = (reason: unknown) => rejections.push(reason);
+      const listeners = process.listeners("unhandledRejection");
+      process.removeAllListeners("unhandledRejection");
+      process.on("unhandledRejection", collect);
+      try {
+        act();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      } finally {
+        process.off("unhandledRejection", collect);
+        listeners.forEach((l) => process.on("unhandledRejection", l));
+      }
+      return rejections;
+    };
+
+    it("does not stop later subscribers or fail the write", async () => {
+      const doc = new LoroDoc();
+      const backend = createLoroBackend(doc, NAME);
+      backend.write({ count: 1, other: 0 });
+      const error = new Error("first");
+      const second = vi.fn();
+      backend.subscribe(() => {
+        throw error;
+      });
+      backend.subscribe(second);
+
+      doc.getMap(NAME).set("count", 5);
+      const rejections = await rejectionsDuring(() =>
+        backend.write({ count: 1, other: 1 }, { count: 1, other: 0 }),
+      );
+
+      expect(second).toHaveBeenCalledTimes(1);
+      expect(backend.read()).toEqual({ count: 5, other: 1 });
+      expect(rejections).toEqual([error]);
+    });
+
+    it("reports every error and calls every subscriber", async () => {
+      const doc = new LoroDoc();
+      const backend = createLoroBackend(doc, NAME);
+      backend.write({ count: 1 });
+      const one = new Error("one");
+      const two = new Error("two");
+      const third = vi.fn();
+      backend.subscribe(() => {
+        throw one;
+      });
+      backend.subscribe(() => {
+        throw two;
+      });
+      backend.subscribe(third);
+
+      doc.getMap(NAME).set("count", 5);
+      const rejections = await rejectionsDuring(() =>
+        backend.write({ count: 6 }, { count: 1 }),
+      );
+
+      expect(third).toHaveBeenCalledTimes(1);
+      expect(rejections).toEqual([one, two]);
+    });
+  });
+
   it("commits once and reports nothing when no edit is pending", () => {
     const doc = new LoroDoc();
     const backend = createLoroBackend(doc, NAME);
