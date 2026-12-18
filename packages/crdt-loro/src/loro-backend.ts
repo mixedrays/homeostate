@@ -5,7 +5,7 @@ import {
   type JsonObject,
   type TextPolicy,
 } from "@homeostate/core";
-import { createLoroOps } from "./patching.js";
+import { planLoroEdits } from "./patching.js";
 
 /** Options for `createLoroBackend` */
 export interface LoroBackendOptions {
@@ -28,7 +28,6 @@ export const createLoroBackend = (
   const map = doc.getMap(name);
   const origin = `homeostate:${name}#${instances++}`;
 
-  const ops = createLoroOps(options.text);
   /** How many `transact` calls run; another listener of the first commit may write too. */
   let writing = 0;
   /** The `watch` listeners that heard a change by other code while `transact` ran. */
@@ -43,11 +42,14 @@ export const createLoroBackend = (
     transact: (edit) => {
       // Edits other code has not committed would join this commit under the backend's origin,
       // unreported, so they are committed first, as their own change. Its event is held until
-      // the write lands: a listener that reads the document then sees the write too.
+      // the write lands: a listener that reads the document then sees the write too. The edits
+      // are planned before the first is made, so a write that throws leaves nothing pending.
       writing++;
       try {
         doc.commit();
-        edit(map, ops);
+        const edits = planLoroEdits(options.text);
+        edit(map, edits.ops);
+        edits.apply();
         doc.commit({ origin });
       } finally {
         writing--;

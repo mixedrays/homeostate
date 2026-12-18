@@ -52,11 +52,12 @@ export interface CrdtBackendParts {
  *
  * @example
  * ```typescript
- * const ops = createLoroOps(options.text);
  * return createCrdtBackend({
  *   read: () => map.toJSON(),
  *   transact: (edit) => {
- *     edit(map, ops);
+ *     const edits = planLoroEdits(options.text);
+ *     edit(map, edits.ops);
+ *     edits.apply();
  *     doc.commit({ origin });
  *   },
  *   watch: (onChange) => map.subscribe((event) => onChange(event.origin === origin)),
