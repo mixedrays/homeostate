@@ -378,32 +378,6 @@ describe("a write that throws", () => {
     expect(onUpdate).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [
-      "an insert",
-      [{ id: "x" }, "kept", { id: "a" }],
-      [{ id: "y" }, { id: "z" }, "kept", { id: "a", done: true }],
-    ],
-    [
-      "a delete",
-      [{ id: "x" }, { id: "w" }, "kept", { id: "a" }],
-      [{ id: "y" }, "kept", { id: "a", done: true }],
-    ],
-    [
-      "an insert and a replace",
-      [{ id: "x" }, { id: "w" }, { id: "a" }],
-      [{ id: "y" }, { id: "x" }, "w", { id: "a", done: true }],
-    ],
-  ])("edits an item in place after %s before it", (_, list, next) => {
-    const { doc, backend } = written({ list });
-    const item = (at(doc, ["list", list.length - 1]) as LoroMap).id;
-
-    backend.write({ list: next });
-
-    expect(backend.read()).toEqual({ list: next });
-    expect((at(doc, ["list", next.length - 1]) as LoroMap).id).toBe(item);
-  });
-
   it("reports the failure through the engine and sends peers nothing", () => {
     const doc = new LoroDoc();
     const peer = new LoroDoc();
@@ -486,5 +460,35 @@ describe("a write that throws", () => {
     bottom.more = nested(60);
 
     expect(() => backend.write({ c: deeper })).toThrow(RangeError);
+  });
+});
+
+describe("a list write that shifts items", () => {
+  it.each([
+    [
+      "an insert",
+      [{ id: "x" }, "kept", { id: "a" }],
+      [{ id: "y" }, { id: "z" }, "kept", { id: "a", done: true }],
+    ],
+    [
+      "a delete",
+      [{ id: "x" }, { id: "w" }, "kept", { id: "a" }],
+      [{ id: "y" }, "kept", { id: "a", done: true }],
+    ],
+    [
+      "an insert and a replace",
+      [{ id: "x" }, { id: "w" }, { id: "a" }],
+      [{ id: "y" }, { id: "x" }, "w", { id: "a", done: true }],
+    ],
+  ])("edits an item in place after %s before it", (_, list, next) => {
+    const doc = new LoroDoc();
+    const backend = createLoroBackend(doc, NAME);
+    backend.write({ list });
+    const item = (at(doc, ["list", list.length - 1]) as LoroMap).id;
+
+    backend.write({ list: next });
+
+    expect(backend.read()).toEqual({ list: next });
+    expect((at(doc, ["list", next.length - 1]) as LoroMap).id).toBe(item);
   });
 });

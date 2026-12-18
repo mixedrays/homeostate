@@ -42,8 +42,7 @@ export const createLoroBackend = (
     transact: (edit) => {
       // Edits other code has not committed would join this commit under the backend's origin,
       // unreported, so they are committed first, as their own change. Its event is held until
-      // the write lands: a listener that reads the document then sees the write too. The edits
-      // are planned before the first is made, so a write that throws leaves nothing pending.
+      // the write lands: a listener that reads the document then sees the write too.
       writing++;
       try {
         doc.commit();
