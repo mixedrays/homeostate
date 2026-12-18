@@ -5,7 +5,7 @@ import {
   type JsonObject,
   type TextPolicy,
 } from "@homeostate/core";
-import { createLoroOps } from "./patching.js";
+import { planLoroEdits } from "./patching.js";
 
 /** Options for `createLoroBackend` */
 export interface LoroBackendOptions {
@@ -28,7 +28,6 @@ export const createLoroBackend = (
   const map = doc.getMap(name);
   const origin = `homeostate:${name}#${instances++}`;
 
-  const ops = createLoroOps(options.text);
   /** How many `transact` calls run; another listener of the first commit may write too. */
   let writing = 0;
   /** The `watch` listeners that heard a change by other code while `transact` ran. */
@@ -47,7 +46,9 @@ export const createLoroBackend = (
       writing++;
       try {
         doc.commit();
-        edit(map, ops);
+        const edits = planLoroEdits(options.text);
+        edit(map, edits.ops);
+        edits.apply();
         doc.commit({ origin });
       } finally {
         writing--;

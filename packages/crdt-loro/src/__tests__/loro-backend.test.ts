@@ -5,7 +5,11 @@ import {
   createTestStore,
   describeCrdtBackend,
 } from "@homeostate/core/conformance";
-import { createLoroBackend, createLoroPersistable } from "../index.js";
+import {
+  createLoroBackend,
+  createLoroPersistable,
+  type LoroBackendOptions,
+} from "../index.js";
 import { textDeletePanicSnapshot } from "./fixtures/text-delete-panic.js";
 
 const NAME = "shared";
@@ -296,5 +300,195 @@ describe("createLoroBackend", () => {
         expect(b.getMap(NAME).toJSON()).toEqual({ rows: expected });
       },
     );
+  });
+});
+
+describe("a write that throws", () => {
+  /** A text policy that throws for a string under a key named `bad`. */
+  const text: LoroBackendOptions["text"] = (path) => {
+    if (path.includes("bad")) throw new Error("no strings under bad");
+    return false;
+  };
+
+  /** A backend holding `initial`, and what its document does from then on. */
+  const written = (initial: Record<string, unknown>) => {
+    const doc = new LoroDoc();
+    const backend = createLoroBackend(doc, NAME, { text });
+    backend.write(initial);
+    const onUpdate = vi.fn();
+    doc.subscribeLocalUpdates(onUpdate);
+    return { doc, backend, onUpdate, revision: backend.revision() };
+  };
+
+  /** `{ leaf: 1 }` inside `depth` maps. */
+  const nested = (depth: number): Record<string, unknown> => {
+    let value: Record<string, unknown> = { leaf: 1 };
+    for (let i = 0; i < depth; i++) value = { c: value };
+    return value;
+  };
+
+  it("leaves the document, its updates and its revision as they were", () => {
+    const { doc, backend, onUpdate, revision } = written({ a: 1, b: 1, c: 1 });
+
+    expect(() => backend.write({ a: 2, b: { bad: "x" }, c: 2 })).toThrow(
+      "no strings under bad",
+    );
+
+    expect(backend.read()).toEqual({ a: 1, b: 1, c: 1 });
+    expect(doc.getPendingTxnLength()).toBe(0);
+    expect(backend.revision()).toBe(revision);
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("sends the next write as one change of its own", () => {
+    const { doc, backend, onUpdate } = written({ a: 1, b: 1, c: 1 });
+    expect(() => backend.write({ a: 2, b: { bad: "x" }, c: 2 })).toThrow();
+    const origins: string[] = [];
+    doc.subscribe((event) => origins.push(event.origin ?? ""));
+    const onRemoteChange = vi.fn();
+    backend.subscribe(onRemoteChange);
+
+    backend.write({ a: 2, b: 1, c: 1, d: 1 });
+
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(origins).toEqual([expect.stringMatching(/^homeostate:/)]);
+    expect(onRemoteChange).not.toHaveBeenCalled();
+    expect(backend.read()).toEqual({ a: 2, b: 1, c: 1, d: 1 });
+  });
+
+  it("leaves a list alone when the value that throws follows a splice", () => {
+    const { backend, onUpdate } = written({ l: [1, 2, 3] });
+
+    expect(() => backend.write({ l: [0, 1, { bad: "x" }, 2, 3] })).toThrow();
+
+    expect(backend.read()).toEqual({ l: [1, 2, 3] });
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("leaves the document alone for a bigint, which loro-crdt rejects", () => {
+    const { doc, backend, onUpdate, revision } = written({ a: 1, b: 1 });
+
+    expect(() => backend.write({ a: 2, b: { x: 1, y: 1n } })).toThrow(
+      TypeError,
+    );
+
+    expect(backend.read()).toEqual({ a: 1, b: 1 });
+    expect(doc.getPendingTxnLength()).toBe(0);
+    expect(backend.revision()).toBe(revision);
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("reports the failure through the engine and sends peers nothing", () => {
+    const doc = new LoroDoc();
+    const peer = new LoroDoc();
+    doc.subscribeLocalUpdates((update) => peer.import(update));
+    const store = createTestStore<Record<string, unknown>>({
+      a: 1,
+      b: 1,
+      c: 1,
+    });
+    const onError = vi.fn();
+    const engine = createSyncEngine({
+      backend: createLoroBackend(doc, NAME, { text }),
+      adapter: store.adapter,
+      onError,
+    });
+    engine.connect();
+    const onPeerUpdate = vi.fn();
+    peer.subscribe(onPeerUpdate);
+
+    store.setState({ a: 2, b: { bad: "x" }, c: 2 });
+
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "no strings under bad" }),
+      "backend",
+    );
+    expect(engine.getStatus().failure).toEqual({
+      error: onError.mock.calls[0]?.[0],
+      source: "backend",
+    });
+    expect(onPeerUpdate).not.toHaveBeenCalled();
+    expect(peer.getMap(NAME).toJSON()).toEqual({ a: 1, b: 1, c: 1 });
+
+    store.update((state) => ({ ...state, d: 1 }));
+
+    expect(store.getState()).toEqual({ a: 2, b: { bad: "x" }, c: 2, d: 1 });
+    expect(doc.getMap(NAME).toJSON()).toEqual({ a: 1, b: 1, c: 1 });
+    expect(onPeerUpdate).not.toHaveBeenCalled();
+  });
+
+  it("stores maps and lists nested 256 levels deep", () => {
+    const { backend } = written({ a: 1 });
+
+    backend.write({ a: 1, c: nested(254), d: [nested(254)] });
+
+    expect(backend.read()).toEqual({
+      a: 1,
+      c: nested(254),
+      d: [nested(254)],
+    });
+  });
+
+  it.each([
+    ["a map nested deeper", { c: nested(256) }],
+    ["a list nested deeper", { d: [nested(255)] }],
+    ["a map nested far deeper", { c: nested(3000) }],
+  ])(
+    "throws a RangeError naming the limit for %s, leaving the document alone",
+    (_, deep) => {
+      const { doc, backend, onUpdate, revision } = written({ a: 1, c: 1 });
+
+      expect(() => backend.write({ a: 2, ...deep })).toThrow(
+        expect.objectContaining({
+          name: "RangeError",
+          message: expect.stringMatching(/256/),
+        }),
+      );
+
+      expect(backend.read()).toEqual({ a: 1, c: 1 });
+      expect(doc.getPendingTxnLength()).toBe(0);
+      expect(backend.revision()).toBe(revision);
+      expect(onUpdate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("counts the levels from the synced map, not from the value written", () => {
+    const { backend } = written({ c: nested(200) });
+    const deeper = nested(200);
+    let bottom = deeper;
+    for (let i = 0; i < 200; i++) bottom = bottom.c as Record<string, unknown>;
+    bottom.more = nested(60);
+
+    expect(() => backend.write({ c: deeper })).toThrow(RangeError);
+  });
+});
+
+describe("a list write that shifts items", () => {
+  it.each([
+    [
+      "an insert",
+      [{ id: "x" }, "kept", { id: "a" }],
+      [{ id: "y" }, { id: "z" }, "kept", { id: "a", done: true }],
+    ],
+    [
+      "a delete",
+      [{ id: "x" }, { id: "w" }, "kept", { id: "a" }],
+      [{ id: "y" }, "kept", { id: "a", done: true }],
+    ],
+    [
+      "an insert and a replace",
+      [{ id: "x" }, { id: "w" }, { id: "a" }],
+      [{ id: "y" }, { id: "x" }, "w", { id: "a", done: true }],
+    ],
+  ])("edits an item in place after %s before it", (_, list, next) => {
+    const doc = new LoroDoc();
+    const backend = createLoroBackend(doc, NAME);
+    backend.write({ list });
+    const item = (at(doc, ["list", list.length - 1]) as LoroMap).id;
+
+    backend.write({ list: next });
+
+    expect(backend.read()).toEqual({ list: next });
+    expect((at(doc, ["list", next.length - 1]) as LoroMap).id).toBe(item);
   });
 });

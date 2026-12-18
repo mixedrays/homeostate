@@ -922,7 +922,9 @@ The backend it returns:
 - `read` and `revision` are the parts' own functions, called directly.
 - `text` is the parts' `text`, and is absent when they give none.
 
-The Loro backend, in short, with `createLoroOps` its `ApplyOps`:
+The Loro backend, in short. `planLoroEdits` gives it `ApplyOps` that queue each edit, made only
+once `applyChanges` has planned them all, since Loro cannot undo a transaction's edits when a
+value throws midway:
 
 ```ts
 import { createCrdtBackend, type CrdtBackend } from "@homeostate/core";
@@ -934,11 +936,12 @@ export const createLoroBackend = (
 ): CrdtBackend => {
   const map = doc.getMap(name);
   const origin = `homeostate:${name}`;
-  const ops = createLoroOps(options?.text);
   return createCrdtBackend({
     read: () => map.toJSON(),
     transact: (edit) => {
-      edit(map, ops);
+      const edits = planLoroEdits(options?.text);
+      edit(map, edits.ops);
+      edits.apply();
       doc.commit({ origin });
     },
     watch: (onChange) =>

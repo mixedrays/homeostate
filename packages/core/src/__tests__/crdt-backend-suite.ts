@@ -856,6 +856,34 @@ export const describeCrdtBackend = <D>(
 
         expect(onUpdate).not.toHaveBeenCalled();
       });
+
+      scenario("leaves the document as it was when a write throws midway").run(
+        () => {
+          const doc = createDoc();
+          const written = backend(doc, {
+            text: (path) => {
+              if (path.includes("bad")) throw new Error("no strings under bad");
+              return false;
+            },
+          });
+          written.write({ a: 1, b: 1, c: 1 });
+          const revision = written.revision();
+          const onUpdate = vi.fn();
+          onLocalUpdate(doc, onUpdate);
+
+          expect(() => written.write({ a: 2, b: { bad: "x" }, c: 2 })).toThrow(
+            "no strings under bad",
+          );
+
+          expect(written.read()).toEqual({ a: 1, b: 1, c: 1 });
+          expect(written.revision()).toBe(revision);
+          expect(onUpdate).not.toHaveBeenCalled();
+
+          written.write({ a: 2, b: 1, c: 1, d: 1 });
+
+          expect(onUpdate).toHaveBeenCalledTimes(1);
+        },
+      );
     }
 
     if (storeForeign) {
