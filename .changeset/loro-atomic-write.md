@@ -8,4 +8,5 @@ under a key whose `text` policy throws, left the edits before it pending in the 
 next write committed them as a change of their own and sent it to peers, although the engine had
 reported the write as failed. It now converts every value before the first edit. A map or list
 nested more than 256 levels below the synced map now throws a `RangeError` naming that limit,
-instead of overflowing the stack partway through the write.
+instead of overflowing the stack partway through the write, and a `bigint`, which loro-crdt
+rejects, a `TypeError`.

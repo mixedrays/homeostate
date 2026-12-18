@@ -365,6 +365,19 @@ describe("a write that throws", () => {
     expect(onUpdate).not.toHaveBeenCalled();
   });
 
+  it("leaves the document alone for a bigint, which loro-crdt rejects", () => {
+    const { doc, backend, onUpdate, revision } = written({ a: 1, b: 1 });
+
+    expect(() => backend.write({ a: 2, b: { x: 1, y: 1n } })).toThrow(
+      TypeError,
+    );
+
+    expect(backend.read()).toEqual({ a: 1, b: 1 });
+    expect(doc.getPendingTxnLength()).toBe(0);
+    expect(backend.revision()).toBe(revision);
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
   it.each([
     [
       "an insert",

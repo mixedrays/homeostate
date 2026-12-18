@@ -36,6 +36,7 @@ export const childPath = (
  * `path` may be any path.
  *
  * @throws {RangeError} For a map or list more than `MAX_DEPTH` levels deep.
+ * @throws {TypeError} For a `bigint`, which loro-crdt rejects.
  */
 export const planValue = (
   value: unknown,
@@ -45,6 +46,8 @@ export const planValue = (
 ): unknown => {
   if (typeof value === "string")
     return text?.(path) === true ? new PlannedText(value) : value;
+  if (typeof value === "bigint")
+    throw new TypeError("Cannot store a bigint: loro-crdt does not support it");
   if (value === null || typeof value !== "object") return value;
   if (depth > MAX_DEPTH)
     throw new RangeError(
