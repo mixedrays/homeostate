@@ -2273,6 +2273,99 @@ describe("createSyncEngine", () => {
     });
   });
 
+  describe("lifecycle calls from a store subscriber while connecting", () => {
+    /** Wraps `target.subscribe` to count the subscriptions it hands out and has not removed. */
+    const countSubscriptions = (target: {
+      subscribe: (listener: () => void) => () => void;
+    }) => {
+      const subscribe = target.subscribe;
+      let live = 0;
+      target.subscribe = (listener) => {
+        const unsubscribe = subscribe(listener);
+        live++;
+        let removed = false;
+        return () => {
+          if (!removed) live--;
+          removed = true;
+          unsubscribe();
+        };
+      };
+      return () => live;
+    };
+
+    /** The engine's events, and a store subscriber that runs `onChange` once, on the apply. */
+    const setUp = (onChange: (engine: SyncEngine) => void) => {
+      const backend = createMemoryBackend({ count: 1 });
+      const store = createTestStore({ count: 0 });
+      let armed = true;
+      store.adapter.subscribe(() => {
+        if (!armed) return;
+        armed = false;
+        onChange(engine);
+      });
+      const backendSubscriptions = countSubscriptions(backend);
+      const storeSubscriptions = countSubscriptions(store.adapter);
+      const engine = createSyncEngine({ backend, adapter: store.adapter });
+      const events: SyncEvent[] = [];
+      engine.subscribe((event) => events.push(event));
+      return {
+        backend,
+        store,
+        engine,
+        events,
+        subscriptions: () => [backendSubscriptions(), storeSubscriptions()],
+      };
+    };
+
+    it("ignores connect(), which the outer connect() finishes", () => {
+      let during: unknown;
+      const { backend, store, engine, events, subscriptions } = setUp((e) => {
+        e.connect();
+        during = e.getStatus();
+      });
+
+      engine.connect();
+
+      expect(during).toEqual({ connected: false, failure: null });
+      expect(subscriptions()).toEqual([1, 1]);
+      expect(events).toEqual(["connect"]);
+      expect(engine.getStatus()).toEqual({ connected: true, failure: null });
+
+      engine.disconnect();
+      store.update(() => ({ count: 2 }));
+      backend.receive({ count: 3 });
+
+      expect(subscriptions()).toEqual([0, 0]);
+      expect(events).toEqual(["connect", "disconnect"]);
+      expect(engine.getStatus()).toEqual({ connected: false, failure: null });
+      expect(backend.read()).toEqual({ count: 3 });
+      expect(store.getState()).toEqual({ count: 2 });
+    });
+
+    it("ignores disconnect(), and a failed write-back fails connect() once", () => {
+      const failure = new Error("write failed");
+      let during: unknown;
+      const { backend, store, engine, events, subscriptions } = setUp((e) => {
+        e.disconnect();
+        during = e.getStatus();
+        store.update(() => ({ count: 2 }));
+      });
+      vi.spyOn(backend, "write").mockImplementation(() => {
+        throw failure;
+      });
+
+      expect(() => engine.connect()).toThrow(failure);
+
+      expect(during).toEqual({ connected: false, failure: null });
+      expect(subscriptions()).toEqual([0, 0]);
+      expect(events).toEqual(["error"]);
+      expect(engine.getStatus()).toEqual({
+        connected: false,
+        failure: { error: failure, source: "backend" },
+      });
+    });
+  });
+
   describe("schedule", () => {
     /** A scheduler that holds each flush until the test runs it. */
     const manualScheduler = () => {

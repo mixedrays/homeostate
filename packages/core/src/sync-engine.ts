@@ -194,6 +194,8 @@ export function createSyncEngine<S extends JsonObjectInput>(
   let storeUnsubscribe: Unsubscribe | null = null;
   let backendUnsubscribe: Unsubscribe | null = null;
   let applyingRemote = false;
+  /** Set while `connect()` runs, so that a store subscriber calling it again does nothing. */
+  let connecting = false;
   /**
    * The backend's whole state as last written or read, unsynced keys included, with the store's
    * objects where an apply found them equal; see `recordStoreObjects`. `undefined` when unknown.
@@ -669,9 +671,10 @@ export function createSyncEngine<S extends JsonObjectInput>(
 
   return {
     connect: (): void => {
-      if (status.isConnected()) return;
+      if (status.isConnected() || connecting) return;
 
       thrownBy = undefined;
+      connecting = true;
       try {
         reconcile();
         backendUnsubscribe = call("backend", () =>
@@ -681,12 +684,15 @@ export function createSyncEngine<S extends JsonObjectInput>(
           adapter.subscribe(() => onStoreChange()),
         );
       } catch (error) {
+        // Cleared first, so that an `'error'` listener may connect again.
+        connecting = false;
         // `disconnect()` cannot reach a subscription made before the throw, so drop it here.
         unsubscribeAll();
         lastSynced = undefined;
         status.fail(error, thrownBy);
         throw error;
       }
+      connecting = false;
       status.setConnected(true);
       status.emit("connect");
     },
