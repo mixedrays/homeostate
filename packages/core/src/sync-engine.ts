@@ -194,7 +194,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
   let storeUnsubscribe: Unsubscribe | null = null;
   let backendUnsubscribe: Unsubscribe | null = null;
   let applyingRemote = false;
-  /** Set while `connect()` runs, so that a store subscriber calling it again does nothing. */
+  /** Set while `connect()` runs, so that a nested `connect()` does nothing. */
   let connecting = false;
   /**
    * The backend's whole state as last written or read, unsynced keys included, with the store's

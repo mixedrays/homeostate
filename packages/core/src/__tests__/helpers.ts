@@ -336,3 +336,20 @@ export const createTestStore = <S extends object>(
     update: (recipe) => setState(recipe(state)),
   };
 };
+
+/** Wraps `target.subscribe` and returns how many of its listeners are still attached. */
+export const trackSubscriptions = (target: {
+  subscribe: (listener: () => void) => () => void;
+}): (() => number) => {
+  const subscribe = target.subscribe;
+  let active = 0;
+  target.subscribe = (listener) => {
+    const unsubscribe = subscribe(listener);
+    active += 1;
+    return () => {
+      active -= 1;
+      unsubscribe();
+    };
+  };
+  return () => active;
+};
