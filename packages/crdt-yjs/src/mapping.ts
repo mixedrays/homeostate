@@ -77,13 +77,32 @@ const objectToYMap = (
 
 /**
  * `toJSON` of `value` without map entries named `__proto__`, which `toJSON` would assign as
- * prototypes. A value stored whole is returned as Yjs decoded it; the engine makes it plain.
+ * prototypes. A value that other code stored whole is copied, so a caller that mutates the
+ * result cannot change the document.
  */
 const toPlainValue = (value: unknown): unknown => {
   if (value instanceof Y.Map) return toPlainMap(value);
   if (value instanceof Y.Array) return value.map(toPlainValue);
   if (value instanceof Y.AbstractType) return value.toJSON();
-  return value;
+  return copyPlain(value);
+};
+
+/**
+ * Peers decode every object but bytes as a plain object of its own keys, so a class instance or
+ * a Date is copied that way here too.
+ */
+const copyPlain = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(copyPlain);
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    value instanceof Uint8Array
+  )
+    return value;
+  const copy: JsonObject = {};
+  for (const [key, item] of Object.entries(value))
+    if (key !== "__proto__") copy[key] = copyPlain(item);
+  return copy;
 };
 
 /** `toPlainValue` of a Y.Map, which is a plain object. */

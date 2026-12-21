@@ -33,7 +33,7 @@ const sameBytes = (a: Uint8Array | null, b: Uint8Array | null): boolean =>
  * @example
  * ```typescript
  * const doc = new Y.Doc();
- * const persistence = createPersistence(createYjsPersistable(doc), adapter, { key: 'room' });
+ * const persistence = createPersistence(createYjsPersistable(doc), storage, { key: 'room' });
  * ```
  */
 export const createYjsPersistable = (doc: Y.Doc): PersistableDoc => {

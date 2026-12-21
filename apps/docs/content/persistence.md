@@ -56,7 +56,7 @@ const persistence = createPersistence(
 const provider = new WebsocketProvider("wss://sync.example.com", "todos", doc);
 const engine = createSyncEngine({
   backend: createYjsBackend(doc, "shared"),
-  adapter,
+  adapter: storeAdapter, // your store's adapter
 });
 
 const loaded = await persistence.whenLoaded;
