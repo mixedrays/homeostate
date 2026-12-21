@@ -36,10 +36,6 @@ const replication = {
     doc.on("update", handler);
     return () => doc.off("update", handler);
   },
-  knownFailures: {
-    "keeps the document when a read of a foreign value is mutated":
-      "read() returns plain values other code stored by reference (task 073)",
-  },
 };
 
 /** Builds shared types for `value`'s objects and arrays, keeping every key, `__proto__` too. */
@@ -625,6 +621,98 @@ describe("map and origin", () => {
     expectTypeOf<Parameters<typeof createYjsBackend>>().toEqualTypeOf<
       [doc: Y.Doc, name: string, options?: YjsBackendOptions]
     >();
+  });
+});
+
+describe("a read of values other code stored by reference", () => {
+  const forms = [
+    {
+      form: "document",
+      create: () => {
+        const doc = new Y.Doc();
+        return { map: doc.getMap(NAME), backend: createYjsBackend(doc, NAME) };
+      },
+    },
+    {
+      form: "map",
+      create: () => {
+        const doc = new Y.Doc();
+        doc.getMap("app").set("todos", new Y.Map());
+        const map = nestedMap(doc);
+        return { map, backend: createYjsBackend(map) };
+      },
+    },
+  ];
+
+  describe.each(forms)("through the $form form", ({ create }) => {
+    it("returns a new object and array on every read, leaving the document alone when one is mutated", () => {
+      const { map, backend } = create();
+      map.set("obj", { a: [1], nested: { b: { c: 1 } } });
+      map.set("list", [{ id: 1 }, [2]]);
+
+      const first = backend.read() as {
+        obj: { a: number[]; nested: { b: { c: number } } };
+        list: [{ id: number }, number[]];
+      };
+      const second = backend.read() as typeof first;
+      expect(second.obj).not.toBe(first.obj);
+      expect(second.list).not.toBe(first.list);
+      first.obj.a.push(2);
+      first.obj.nested.b.c = 2;
+      first.list[0].id = 2;
+      first.list[1].push(3);
+      first.list.push([]);
+
+      const unchanged = {
+        obj: { a: [1], nested: { b: { c: 1 } } },
+        list: [{ id: 1 }, [2]],
+      };
+      expect(map.toJSON()).toEqual(unchanged);
+      expect(second).toEqual(unchanged);
+      expect(backend.read()).toEqual(unchanged);
+    });
+
+    it("copies a class instance nested in a foreign value as a plain object", () => {
+      class Foo {
+        x = [1];
+      }
+      const { map, backend } = create();
+      map.set("w", { foo: new Foo(), at: new Date(0) });
+      const store = createTestStore({});
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+
+      const read = backend.read() as { w: { foo: Foo; at: object } };
+      expect(Object.getPrototypeOf(read.w.foo)).toBe(Object.prototype);
+      expect(read.w.at).toEqual({});
+      (store.getState() as unknown as { w: { foo: Foo } }).w.foo.x.push(2);
+      read.w.foo.x.push(3);
+
+      expect((map.get("w") as { foo: Foo }).foo.x).toEqual([1]);
+      expect(backend.read()).toEqual({ w: { foo: { x: [1] }, at: {} } });
+    });
+
+    it("returns a copy of a foreign value that holds a __proto__ key, without the key", () => {
+      const { map, backend } = create();
+      map.set("obj", JSON.parse('{"a":1,"__proto__":{"isAdmin":true}}'));
+
+      const read = backend.read() as { obj: Record<string, unknown> };
+
+      expect(read.obj).toEqual({ a: 1 });
+      expect(Object.getPrototypeOf(read.obj)).toBe(Object.prototype);
+      expect(map.get("obj")).not.toBe(read.obj);
+    });
+
+    it("does not let the engine's store alias the document", () => {
+      const { map, backend } = create();
+      map.set("obj", { a: [1] });
+      const store = createTestStore({});
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+
+      (store.getState() as unknown as { obj: { a: number[] } }).obj.a.push(2);
+
+      expect(map.toJSON()).toEqual({ obj: { a: [1] } });
+      expect(backend.read()).toEqual({ obj: { a: [1] } });
+    });
   });
 });
 
