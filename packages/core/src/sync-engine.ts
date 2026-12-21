@@ -9,6 +9,8 @@ import type {
 import { keepIdentity } from "./patching.js";
 import { mergeConcurrent } from "./merge.js";
 import { warnInDevelopment } from "./env.js";
+import { createSyncScheduler } from "./sync-scheduler.js";
+import { createSyncState, type RemoteChange } from "./sync-state.js";
 import { createStatusTracker } from "./status.js";
 import { createLoopDetector } from "./write-loop.js";
 import {
@@ -93,20 +95,6 @@ const keptObjects = (
 const holdsFunction = (state: object, key: string): boolean =>
   hasOwn(state, key) && typeof (state as Plain)[key] === "function";
 
-/** Whether `held` holds every entry of `state`, each the same value or object. */
-const holdsAll = (held: Plain | undefined, state: Plain): boolean => {
-  if (held === undefined) return false;
-  for (const key of Object.keys(state))
-    if (!hasOwn(held, key) || held[key] !== state[key]) return false;
-  return true;
-};
-
-const withoutKeys = (state: Plain, keys: string[]): Plain => {
-  const rest = { ...state };
-  for (const key of keys) delete rest[key];
-  return rest;
-};
-
 const expectRecord = (
   value: unknown,
   contract: string,
@@ -135,9 +123,6 @@ const LONE_SURROGATE_MESSAGE =
   "backend, as every CRDT library stores them. A lone surrogate is half of a character such as " +
   "an emoji, as cutting a string by UTF-16 length with `slice` or `substring` leaves it; cut by " +
   "code point instead, such as with `Array.from(text).slice(0, n).join('')`.";
-
-// Declared here so that core needs no DOM or Node types; every browser and Node has it.
-declare const queueMicrotask: (callback: () => void) => void;
 
 /**
  * Returns the test the sync engine applies to each top-level entry, in both directions, to tell
@@ -196,29 +181,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
   let applyingRemote = false;
   /** Set while `connect()` runs, so that a nested `connect()` does nothing. */
   let connecting = false;
-  /**
-   * The backend's whole state as last written or read, unsynced keys included, with the store's
-   * objects where an apply found them equal; see `recordStoreObjects`. `undefined` when unknown.
-   */
-  let lastSynced: Plain | undefined;
-  /**
-   * The synced keys the store held at the last local change or apply. A key that leaves it was
-   * removed by the store, and the next write deletes it; other keys the store lacks stay.
-   */
-  let heldKeys: ReadonlySet<string> = new Set();
-  /** The backend's revision when `lastSynced` was recorded. */
-  let lastRevision: unknown;
-  /** Counts backend reads after remote changes, so a write can tell that one ran during it. */
-  let remoteReads = 0;
-  let applyPending = false;
-  /** The flush handed to `schedule` and not run yet; any earlier flush does nothing when called. */
-  let scheduledFlush: (() => void) | null = null;
   const batchWrites = adapter.batchWrites === true;
-  /**
-   * The flush queued with `queueMicrotask` and not run yet, while the store holds a local change
-   * the engine has not written. Any other flush does nothing when called.
-   */
-  let queuedWrite: (() => void) | null = null;
   /** The side whose call threw the error now on its way out of the engine; see `call`. */
   let thrownBy: SyncErrorSource | undefined;
   let warnedSurrogates = false;
@@ -262,7 +225,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
    * The synced state the store takes from `held`, the backend's whole state, given the store's
    * state `current`: every synced key but one `current` holds as a function, which stays local.
    */
-  const readRemote = (held: Plain, current: S): Plain => {
+  const filterRemote = (held: Plain, current: S): Plain => {
     const remote: Plain = {};
     for (const [key, value] of Object.entries(held))
       if (isSynced(key, value) && !holdsFunction(current, key))
@@ -270,26 +233,15 @@ export function createSyncEngine<S extends JsonObjectInput>(
     return remote;
   };
 
-  /** The backend's whole state, local keys included. */
-  const readBackend = (): Plain =>
-    call("backend", () =>
-      expectRecord(backend.read(), "CrdtBackend.read()", "a plain object"),
-    );
-
-  const readRevision = (): unknown => call("backend", () => backend.revision());
-
-  /** Whether the backend's revision shows that it still holds `lastSynced`. */
-  const isUnchanged = (revision: unknown): boolean =>
-    revision !== undefined && revision === lastRevision;
-
-  const recordSynced = (state: Plain, revision: unknown): void => {
-    lastRevision = revision;
-    lastSynced = state;
-  };
-
-  const recordHeldKeys = (state: Plain): void => {
-    heldKeys = new Set(Object.keys(state));
-  };
+  const state = createSyncState({
+    read: () =>
+      call("backend", () =>
+        expectRecord(backend.read(), "CrdtBackend.read()", "a plain object"),
+      ),
+    write: (next, previous) =>
+      call("backend", () => backend.write(next, previous)),
+    revision: () => call("backend", () => backend.revision()),
+  });
 
   const readStore = (): S =>
     call("store", () => expectState(adapter.getState()));
@@ -347,31 +299,6 @@ export function createSyncEngine<S extends JsonObjectInput>(
   };
 
   /**
-   * Writes `synced`, the store's synced state, over what the backend holds and deletes the
-   * `removed` keys; every other key stays as it is. With `stale`, passes no `previous`, so that
-   * the backend diffs against its document.
-   */
-  const writeSynced = (
-    synced: Plain,
-    removed: string[],
-    stale = false,
-  ): void => {
-    const previous = stale ? undefined : lastSynced;
-    // `write` makes the backend equal to what it is given, so the keys this peer leaves alone
-    // must be given as the backend holds them.
-    const held = previous ?? readBackend();
-    const next = { ...withoutKeys(held, removed), ...synced };
-    const reads = remoteReads;
-    // Cleared first, so that `lastSynced` stays unknown if the write throws.
-    lastSynced = undefined;
-    call("backend", () => backend.write(next, previous));
-    // A remote change applied during the write has already recorded what it read.
-    if (remoteReads !== reads) return;
-    recordSynced(next, readRevision());
-    recordHeldKeys(synced);
-  };
-
-  /**
    * Merges `synced`, holding an unwritten local change, with `remote` against `base`, the backend's
    * state when they last agreed. A key the store lacks and did not hold, such as one it cannot
    * hold, counts as unchanged on the store's side rather than removed.
@@ -382,32 +309,20 @@ export function createSyncEngine<S extends JsonObjectInput>(
     synced: Plain,
     remote: Plain,
   ): Plain => {
-    const seen = readRemote(base, current);
+    const seen = filterRemote(base, current);
     const local = { ...wellFormed(synced, base) };
     for (const key of Object.keys(seen))
-      if (!hasOwn(synced, key) && !heldKeys.has(key)) local[key] = seen[key];
+      if (!hasOwn(synced, key) && !state.heldKeys.has(key))
+        local[key] = seen[key];
     return mergeConcurrent(seen, local, remote, {
       text: backend.text,
     }) as Plain;
   };
 
   /**
-   * Swaps `state`'s objects into `held` as `lastSynced`, so the next write skips them by identity.
-   * `state` must equal the apply's target as JSON. Does nothing if a remote change applied while
-   * the store took this one has recorded a newer read.
-   */
-  const recordStoreObjects = (held: Plain, state: Plain): void => {
-    if (lastSynced !== held) return;
-    const shared = { ...held };
-    for (const key of Object.keys(state))
-      if (hasOwn(held, key)) shared[key] = state[key];
-    lastSynced = shared;
-  };
-
-  /**
    * Gives the store what it reads from `held`, then writes back what the store changed. With
    * `keepLocalOnly` (connect), synced keys the backend lacks stay; with `base`, an unwritten local
-   * change is merged in and written. `lastSynced` must already be what the backend holds.
+   * change is merged in and written.
    */
   const applyRemote = (
     held: Plain,
@@ -422,12 +337,12 @@ export function createSyncEngine<S extends JsonObjectInput>(
     let patched: Plain;
     /** Whether `target` holds a local change the backend lacks. */
     let local = false;
-    const keysBefore = heldKeys;
+    const keysBefore = state.heldKeys;
     applyingRemote = true;
     try {
       current = readStore();
       synced = filterState(current);
-      const remote = readRemote(held, current);
+      const remote = filterRemote(held, current);
       if (keepLocalOnly) target = { ...synced, ...remote };
       else if (base === undefined) target = remote;
       else {
@@ -438,9 +353,9 @@ export function createSyncEngine<S extends JsonObjectInput>(
       ({ next, patched } = mergeStates(current, synced, target));
       if (next !== current) call("store", () => adapter.setState(next));
       else if (!local) {
-        recordHeldKeys(synced);
+        state.recordHeldKeys(synced);
         // Nothing changed, so `synced` equals `target`.
-        recordStoreObjects(held, synced);
+        state.recordStoreObjects(held, synced);
         return;
       }
     } finally {
@@ -450,7 +365,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
     // A store that ignored the change entirely, such as one whose `setState` drops remote
     // state without throwing, would otherwise write its old state back over every peer's.
     if (after === current && next !== current) {
-      recordHeldKeys(synced);
+      state.recordHeldKeys(synced);
       return;
     }
     const applied = readWellFormed(after, patched);
@@ -460,7 +375,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
     }
     // The store's notifications were ignored meanwhile, so a key it normalised or derived from
     // `next` reaches the backend only here. An echo of `next` alone equals `target`.
-    recordHeldKeys(applied);
+    state.recordHeldKeys(applied);
     // A key the store lacks after the apply is one it removed only if it held it before; see
     // `StoreAdapter.setState`. Compared with `patched` rather than `target`, which is equal as JSON
     // but shares no object with the store, so that what the apply left alone is skipped by identity.
@@ -469,7 +384,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
     );
     const stopped = loops.observe(target, paths, applied);
     // The backend still holds `held`, which the write-back below, if any, is diffed against.
-    recordStoreObjects(held, keptObjects(patched, applied, paths));
+    state.recordStoreObjects(held, keptObjects(patched, applied, paths));
     if (paths.length === 0) return;
     // Writing these would only make the peer change them again, and so on forever. The store
     // keeps its values for them, which differ from the backend's.
@@ -477,21 +392,13 @@ export function createSyncEngine<S extends JsonObjectInput>(
     if (stopped.length === paths.length) return;
     const written =
       stopped.length === 0 ? applied : withValuesAt(applied, target, stopped);
-    writeSynced(
+    state.writeBack(
       written,
       paths
         .filter((path) => path.length === 1 && !hasOwn(written, path[0]))
         .map(([key]) => key),
-      isStale(),
     );
   };
-
-  /**
-   * Whether the backend may have changed since an apply read it: code the store notified may
-   * have changed it before the engine hears of it, as with an uncommitted Loro edit, or a Yjs
-   * transaction whose observers run after the engine's.
-   */
-  const isStale = (): boolean => !isUnchanged(readRevision());
 
   /**
    * Writes `applied`, the store's synced state after an apply that merged a local change into
@@ -500,7 +407,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
   const writeLocalChange = (applied: Plain, held: Iterable<string>): void => {
     loops.restart();
     const removed = [...new Set(held)].filter((key) => !hasOwn(applied, key));
-    writeSynced(applied, removed, isStale());
+    state.writeBack(applied, removed);
   };
 
   /**
@@ -518,122 +425,25 @@ export function createSyncEngine<S extends JsonObjectInput>(
     status.keepFailure();
   };
 
-  const syncToStore = (): void => {
-    remoteReads++;
-    const base = lastSynced;
-    // The apply writes the waiting local change, merged with the remote changes, so the queued
-    // write is left with nothing to do. Without a base, the remote changes replace it, as in
-    // `applyUnseenRemote`.
-    const merging = queuedWrite !== null && base !== undefined;
-    queuedWrite = null;
-    // Cleared first, so that `lastSynced` stays unknown if the read throws.
-    lastSynced = undefined;
-    lastRevision = readRevision();
-    // What was read, not the store's state after the apply: `setState` may reject or transform it.
-    const held = readBackend();
-    lastSynced = held;
-    applyRemote(held, false, merging ? base : undefined);
+  const applyChange = ({ held, base }: RemoteChange): void => {
+    applyRemote(held, false, base);
     status.emit("remote");
   };
 
-  const runPendingApply = (): void => {
-    if (!applyPending) return;
-    applyPending = false;
-    syncToStore();
-  };
-
-  const onRemoteChange = (): void => {
-    if (schedule === undefined) {
-      syncToStore();
-      return;
-    }
-    applyPending = true;
-    if (scheduledFlush !== null) return;
-    const flush = (): void => {
-      // A flush handed out before `disconnect()` does nothing.
-      if (scheduledFlush !== flush) return;
-      scheduledFlush = null;
-      guarded(runPendingApply);
-    };
-    scheduledFlush = flush;
-    try {
-      schedule(flush);
-    } catch (error) {
-      // Let the next remote change schedule again.
-      scheduledFlush = null;
-      throw error;
-    }
-  };
-
-  /**
-   * Before a local change is written, applies remote changes the store lacks, pending or not yet
-   * heard by the engine's listener, merging the local change in; returns whether it applied any.
-   * Reads the backend only if its revision moved.
-   */
-  const applyUnseenRemote = (): boolean => {
-    const pending = applyPending;
-    applyPending = false;
-    const synced = lastSynced;
-    // After a read or write threw, nothing tells which side changed what, so a pending apply
-    // replaces the local change; writing the store's state would revert remote changes for all.
-    if (synced === undefined) {
-      if (pending) syncToStore();
-      return pending;
-    }
-    const revision = readRevision();
-    if (isUnchanged(revision)) return false;
-    // Cleared first, so that `lastSynced` stays unknown if the read throws.
-    lastSynced = undefined;
-    const held = readBackend();
-    if (jsonEqual(held, synced)) {
-      // Kept rather than `held`, since the store's unchanged subtrees share its objects.
-      recordSynced(synced, revision);
-      return false;
-    }
-    remoteReads++;
-    recordSynced(held, revision);
-    applyRemote(held, false, synced);
-    status.emit("remote");
-    return true;
-  };
-
-  const syncToBackend = (): void => {
-    // Unseen remote changes go first, or the write would revert them; the apply writes the
-    // merged local change, and keeps an ignoring store's stale state out of the backend.
-    if (applyUnseenRemote()) return;
-    loops.restart();
-    const synced = readWellFormed(readStore(), lastSynced);
-    const removed = [...heldKeys].filter((key) => !hasOwn(synced, key));
-    // A change to local keys only leaves every synced value the object the backend holds, and
-    // writing it would only make the backend diff the two. A container changed in place looks
-    // unchanged either way; see `StoreAdapter.getState`.
-    if (removed.length === 0 && holdsAll(lastSynced, synced))
-      recordHeldKeys(synced);
-    else writeSynced(synced, removed);
-    status.emit("local");
-  };
-
-  /**
-   * Writes the local change at once or, with `batchWrites`, queues one write covering every
-   * notification until it runs. An echo of `setState` is ignored.
-   */
-  const onStoreChange = (): void => {
-    if (applyingRemote) return;
-    if (!batchWrites) {
-      guarded(syncToBackend);
-      return;
-    }
-    if (queuedWrite !== null) return;
-    const flush = (): void => {
-      // A flush handed out before `disconnect()`, or before a remote change wrote the local
-      // change, does nothing.
-      if (queuedWrite !== flush) return;
-      queuedWrite = null;
-      guarded(syncToBackend);
-    };
-    queuedWrite = flush;
-    queueMicrotask(flush);
-  };
+  const scheduler = createSyncScheduler({
+    schedule,
+    batchWrites,
+    guarded,
+    apply: (mergeLocal) => applyChange(state.readRemote(mergeLocal)),
+    write: (pending) => {
+      // An apply writes the merged local change and keeps an ignoring store's stale state out.
+      const unseen = state.readBeforeWrite(pending);
+      if (unseen !== undefined) return applyChange(unseen);
+      loops.restart();
+      state.writeLocal(readWellFormed(readStore(), state.lastSynced));
+      status.emit("local");
+    },
+  });
 
   const unsubscribeAll = (): void => {
     backendUnsubscribe?.();
@@ -642,31 +452,17 @@ export function createSyncEngine<S extends JsonObjectInput>(
     storeUnsubscribe = null;
   };
 
-  /**
-   * The per-key merge of `connect()`: a key the backend holds wins, and a key only the store holds
-   * stays in the store and, with `seed`, is written in one write. The engine subscribes to the
-   * backend only afterwards, so no remote change is applied meanwhile.
-   */
-  const reconcile = (): void => {
-    let held = readBackend();
+  /** A key the backend holds wins. Seed only the synced keys the store alone holds. */
+  const seedMissing = (held: Plain): Plain => {
     const remote = filterState(held);
     const local = filterState(readStore());
-    const remoteKeys = new Set(Object.keys(remote));
-    const missing = Object.keys(local).filter((key) => !remoteKeys.has(key));
-
-    if (seed && missing.length > 0) {
-      const written: Plain = {};
-      for (const key of missing) written[key] = local[key];
-      // Keys this peer does not sync stay as the backend holds them. The store takes the seeded
-      // keys' replaced lone surrogates from the apply below.
-      const seeded: Plain = { ...held, ...wellFormed(written, undefined) };
-      // Only the store has been read since, so the backend still holds `held`.
-      call("backend", () => backend.write(seeded, held));
-      held = seeded;
-    }
-
-    recordSynced(held, readRevision());
-    applyRemote(held, true);
+    if (!seed) return held;
+    const missing = Object.keys(local).filter((key) => !hasOwn(remote, key));
+    if (missing.length === 0) return held;
+    const written: Plain = {};
+    for (const key of missing) written[key] = local[key];
+    // The store takes the seeded keys' replaced lone surrogates from the apply.
+    return { ...held, ...wellFormed(written, undefined) };
   };
 
   return {
@@ -676,19 +472,21 @@ export function createSyncEngine<S extends JsonObjectInput>(
       thrownBy = undefined;
       connecting = true;
       try {
-        reconcile();
+        applyRemote(state.reconcile(seedMissing), true);
         backendUnsubscribe = call("backend", () =>
-          backend.subscribe(() => guarded(onRemoteChange)),
+          backend.subscribe(() => scheduler.onRemoteChange()),
         );
         storeUnsubscribe = call("store", () =>
-          adapter.subscribe(() => onStoreChange()),
+          adapter.subscribe(() => {
+            if (!applyingRemote) scheduler.onStoreChange();
+          }),
         );
       } catch (error) {
         // Cleared first, so that an `'error'` listener may connect again.
         connecting = false;
         // `disconnect()` cannot reach a subscription made before the throw, so drop it here.
         unsubscribeAll();
-        lastSynced = undefined;
+        state.invalidate();
         status.fail(error, thrownBy);
         throw error;
       }
@@ -700,21 +498,12 @@ export function createSyncEngine<S extends JsonObjectInput>(
     disconnect: (): void => {
       if (!status.isConnected()) return;
 
-      // The store keeps what the backend held while connected; the scheduled flush is dropped.
-      scheduledFlush = null;
-      // A waiting local change is written, merged with a pending apply, or it would be lost: on
-      // the next connect the backend wins for every key it holds.
-      const write = queuedWrite !== null;
-      queuedWrite = null;
       try {
-        guarded(write ? syncToBackend : runPendingApply);
+        scheduler.finish();
       } finally {
-        // Also when the pending apply or write threw: the engine is disconnected all the same.
-        queuedWrite = null;
         unsubscribeAll();
         // A disconnected engine hears no remote change, so it reads the backend again on connect.
-        lastSynced = undefined;
-        heldKeys = new Set();
+        state.disconnect();
         loops.restart();
         status.setConnected(false);
         status.emit("disconnect");

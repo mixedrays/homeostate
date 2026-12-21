@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
 import type { DevtoolsSource } from "@homeostate/tool-devtools";
 import type { WebsocketProvider } from "y-websocket";
@@ -36,6 +37,35 @@ export function TodoDemoLayout({
     >
       <Card role="region" aria-label={`${demo.name} todo list`}>
         <CardContent className="space-y-6 sm:px-6 sm:py-2">
+          <details className="rounded-lg border bg-muted/40 px-4 py-3 text-sm">
+            <summary className="cursor-pointer font-medium">
+              Try an offline merge
+            </summary>
+            <ol className="mt-3 list-decimal space-y-2 pl-5 text-muted-foreground">
+              <li>
+                <Link
+                  className="underline"
+                  to={demo.path}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open a second tab
+                </Link>
+                . Wait for both to show <strong>Synced</strong>. Add a todo and
+                check that it appears in both.
+              </li>
+              <li>
+                Choose <strong>Go offline</strong> here and rename the todo. In
+                the other tab, mark it complete.
+              </li>
+              <li>
+                Choose <strong>Go online</strong> here. Both tabs should show
+                the new title and a check mark. Open{" "}
+                <strong>Inspect state</strong> to compare the store and
+                document.
+              </li>
+            </ol>
+          </details>
           {children}
         </CardContent>
       </Card>

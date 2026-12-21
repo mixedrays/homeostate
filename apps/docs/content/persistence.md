@@ -36,10 +36,11 @@ npm install @homeostate/persist-indexeddb
 
 ## Usage
 
-Create the persistence next to the document, and connect the sync engine once `whenLoaded`
-resolves, so it writes nothing until the stored document is restored:
+For a networked room, wait for the local restore and the first successful provider
+sync. This example uses the [`synced` helper](../../../packages/core/docs/sync-engine.md#what-a-providers-sync-tells),
+your store adapter and your app's recovery UI.
 
-```ts {9-13,17}
+```ts
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import { createPersistence, createSyncEngine } from "@homeostate/core";
@@ -47,33 +48,32 @@ import { createYjsBackend, createYjsPersistable } from "@homeostate/crdt-yjs";
 import { createIndexedDbAdapter } from "@homeostate/persist-indexeddb";
 
 const doc = new Y.Doc();
-
 const persistence = createPersistence(
   createYjsPersistable(doc),
   createIndexedDbAdapter(),
   { key: "todos" },
 );
-
-new WebsocketProvider("wss://sync.example.com", "todos", doc);
-
-await persistence.whenLoaded;
+const provider = new WebsocketProvider("wss://sync.example.com", "todos", doc);
 const engine = createSyncEngine({
   backend: createYjsBackend(doc, "shared"),
   adapter,
 });
-engine.connect();
+
+const loaded = await persistence.whenLoaded;
+if (loaded.status === "loaded" || loaded.status === "empty") {
+  await synced(provider);
+  engine.connect();
+} else {
+  showRecovery(loaded);
+}
 ```
 
-The whole document is stored, including shared types outside the synced map. Every update is
-stored, local edits and those from peers alike.
+The whole document is stored, including shared types outside the synced map.
+A local-only app can skip the provider and its wait. For an offline start with a
+provider, see [Waiting for the provider too](#waiting-for-the-provider-too).
 
-> [!IMPORTANT]
-> Do not seed before `whenLoaded`. Until it resolves the document may still be empty, so the
-> engine would write the store's defaults as new operations, and they could win over the restored
-> values. Connect after `await persistence.whenLoaded`. The provider may connect at any time.
-
-With a setup helper, pass `connect: "manual"` and connect the engine it exposes once
-`whenLoaded` resolves. With the Zustand middleware:
+With Zustand middleware, create the store with `connect: "manual"` and use
+`useTodos.homeostate.connect()` in place of `engine.connect()` above.
 
 ```ts
 const useTodos = create<TodoState>()(
@@ -82,35 +82,24 @@ const useTodos = create<TodoState>()(
     connect: "manual",
   }),
 );
-
-await persistence.whenLoaded;
-useTodos.homeostate.connect();
 ```
 
-Jotai's `atomWithSync` has no `connect` option: mount the atom once `whenLoaded` resolves.
+For Jotai's `atomWithSync`, mount the atom at the point where you would call `engine.connect()`.
 
 ### Waiting for the provider too
 
 `whenLoaded` tells that the stored document is back, not that the room's state has
 arrived. On a first visit nothing is stored, so a peer that seeds then competes with a populated
-room. To wait for both, combine them, with the `synced` helper from
-[Waiting for the room](../../../packages/core/docs/sync-engine.md#waiting-for-the-room):
-
-```ts
-await Promise.all([persistence.whenLoaded, synced(provider)]);
-engine.connect();
-```
-
-This never settles while the provider cannot reach the server. An app that must start offline
+room. The example above waits indefinitely if the server is unreachable. An app that must start offline
 can race the provider against a timeout, which trades safety for an offline start: if the room's
 state arrives after the timeout, its values compete with what this peer seeded.
 
 ```ts
-await Promise.all([
-  persistence.whenLoaded,
-  Promise.race([synced(provider), timeout(3000)]),
+// Replace the provider wait inside the successful restore branch.
+await Promise.race([
+  synced(provider),
+  new Promise((resolve) => setTimeout(resolve, 3000)),
 ]);
-engine.connect();
 ```
 
 ## Checking what was restored
@@ -175,9 +164,10 @@ import { createYjsBackend } from "@homeostate/crdt-yjs";
 const doc = new Y.Doc();
 
 const stored = new IndexeddbPersistence("todos", doc);
-new WebsocketProvider("wss://sync.example.com", "todos", doc);
+const provider = new WebsocketProvider("wss://sync.example.com", "todos", doc);
 
 await stored.whenSynced;
+await synced(provider);
 createSyncEngine({
   backend: createYjsBackend(doc, "shared"),
   adapter: storeAdapter,

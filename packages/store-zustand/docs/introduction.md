@@ -83,10 +83,12 @@ const useCounter = create<CounterState>()(
   }),
 );
 
-provider.once("sync", () => useCounter.homeostate.connect());
+await synced(provider);
+useCounter.homeostate.connect();
 ```
 
-Until then the store works locally; [Connecting](/docs/concepts#connecting) says what becomes of
+Use the [`synced` helper](../../core/docs/sync-engine.md#what-a-providers-sync-tells) for
+y-websocket. Until then the store works locally; [Connecting](/docs/concepts#connecting) says what becomes of
 the edits made meanwhile.
 
 [Waiting for the room](../../core/docs/sync-engine.md#waiting-for-the-room) says what to wait for,

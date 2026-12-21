@@ -11,11 +11,28 @@ import {
   runInAction,
 } from "mobx";
 import { createSyncEngine, type StoreAdapter } from "@homeostate/core";
+import { describeStoreAdapter } from "@homeostate/core/conformance";
 import {
   createMemoryBackend,
   type MemoryBackend,
 } from "@homeostate/core/testing";
 import { createMobxAdapter } from "../index.js";
+
+describeStoreAdapter("MobX", (initial) => {
+  const store = observable(initial);
+  return {
+    adapter: createMobxAdapter(store),
+    view: () => store,
+    toggleFirst: () =>
+      runInAction(() => {
+        store.todos[0].completed = !store.todos[0].completed;
+      }),
+    search: (term) =>
+      runInAction(() => {
+        store.searchTerm = term;
+      }),
+  };
+});
 
 interface Todo {
   id: string;
@@ -64,18 +81,6 @@ const connect = (
 /** The two todos as the backend holds them, so a test can send back a state it did not change. */
 const held = (backend: MemoryBackend) =>
   backend.read() as { todos: Todo[]; filter: string };
-
-const countingWrites = (backend: MemoryBackend) => {
-  const writes: unknown[] = [];
-  const counting: MemoryBackend = {
-    ...backend,
-    write: (next) => {
-      writes.push(next);
-      backend.write(next);
-    },
-  };
-  return { backend: counting, writes };
-};
 
 describe("MobxAdapter", () => {
   describe("without keys", () => {
@@ -186,29 +191,6 @@ describe("MobxAdapter", () => {
 
       expect(() => createMobxAdapter(new Plain())).toThrow(/observable/);
     });
-  });
-
-  it("seeds the backend, writes store actions, and applies remote changes", () => {
-    const store = new TodoStore();
-    const { backend } = connect(store);
-
-    expect(backend.read()).toEqual({
-      todos: [
-        { id: "1", title: "a", done: false },
-        { id: "2", title: "b", done: false },
-      ],
-      filter: "all",
-    });
-
-    store.toggle("2");
-    expect(held(backend).todos[1].done).toBe(true);
-
-    backend.receive({
-      todos: [{ id: "3", title: "c", done: true }],
-      filter: "done",
-    });
-    expect(store.todos.map((todo) => todo.id)).toEqual(["3"]);
-    expect(store.filter).toBe("done");
   });
 
   it("reads plain JSON for the synced keys and nothing else", () => {
@@ -336,20 +318,6 @@ describe("MobxAdapter", () => {
     expect("tags" in store.todos[0]).toBe(false);
   });
 
-  it("does not echo a remote apply back to the backend", () => {
-    const store = new TodoStore();
-    const { backend, writes } = countingWrites(createMemoryBackend());
-    connect(store, backend);
-    writes.length = 0;
-
-    backend.receive({ ...held(backend), filter: "active" });
-
-    // MobX runs reactions at the end of the action `setState` opens, so the store notification
-    // lands inside the engine's remote guard.
-    expect(writes).toHaveLength(0);
-    expect(store.filter).toBe("active");
-  });
-
   it("writes a field a reaction derives during a remote apply", () => {
     class CountedStore {
       todos: Todo[] = new TodoStore().todos.map((todo) => ({ ...todo }));
@@ -379,19 +347,6 @@ describe("MobxAdapter", () => {
     expect(store.count).toBe(3);
     expect((backend.read() as { count: number }).count).toBe(3);
     stop();
-  });
-
-  it("still sends local changes to the backend after a remote apply", () => {
-    const store = new TodoStore();
-    const { backend } = connect(store);
-
-    backend.receive({
-      todos: [{ id: "9", title: "i", done: false }],
-      filter: "all",
-    });
-    store.toggle("9");
-
-    expect(held(backend).todos).toEqual([{ id: "9", title: "i", done: true }]);
   });
 
   it.each([
@@ -712,19 +667,6 @@ describe("MobxAdapter", () => {
     expect("draft" in (backend.read() as object)).toBe(false);
     expect(store.draft).toBe("typing");
   });
-
-  it("stops both directions after disconnect", () => {
-    const store = new TodoStore();
-    const backend = createMemoryBackend();
-    const { engine } = connect(store, backend);
-
-    engine.disconnect();
-    store.setFilter("done");
-    expect(held(backend).filter).toBe("all");
-
-    backend.receive({ todos: [], filter: "active" });
-    expect(store.filter).toBe("done");
-  });
 });
 
 type SyncedStore = Pick<TodoStore, "todos" | "filter" | "draft">;
@@ -747,21 +689,22 @@ describe.each<[string, () => SyncedStore, boolean]>([
 ])("a synced key removed remotely from %s", (_, create, keepsProperty) => {
   const removeFilter = () => {
     const store = create();
-    const { backend, writes } = countingWrites(createMemoryBackend());
+    const backend = createMemoryBackend();
+    const write = vi.spyOn(backend, "write");
     const adapter = createMobxAdapter(store, { keys: ["todos", "filter"] });
     createSyncEngine({ backend, adapter }).connect();
     const todos = store.todos;
     runInAction(() => {
       store.draft = "typing";
     });
-    writes.length = 0;
+    write.mockClear();
 
     backend.receive({ todos: held(backend).todos });
-    return { store, backend, writes, adapter, todos };
+    return { store, backend, write, adapter, todos };
   };
 
   it("leaves the store and the adapter's snapshot without it", () => {
-    const { store, writes, adapter, todos } = removeFilter();
+    const { store, write, adapter, todos } = removeFilter();
 
     // A class field MobX defined is non-configurable, so it holds `undefined` instead.
     expect("filter" in store).toBe(keepsProperty);
@@ -769,7 +712,7 @@ describe.each<[string, () => SyncedStore, boolean]>([
     expect("filter" in adapter.getState()).toBe(false);
     expect(store.todos).toBe(todos);
     expect(store.draft).toBe("typing");
-    expect(writes).toHaveLength(0);
+    expect(write).not.toHaveBeenCalled();
   });
 
   it("does not write it back with an unrelated local change", () => {

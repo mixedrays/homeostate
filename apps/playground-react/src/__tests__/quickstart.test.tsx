@@ -85,8 +85,9 @@ describe("getting started", () => {
     expect(first.container.textContent).toContain(
       "Connecting to the sync server",
     );
+    expect(first.button.disabled).toBe(true);
     await act(async () => first.button.click());
-    expect(first.container.textContent).toContain("Count: 1");
+    expect(first.container.textContent).toContain("Count: 0");
     expect(first.useCounter.homeostate.getStatus().connected).toBe(false);
     expect(first.doc.getMap("shared").toJSON()).toEqual({});
 
@@ -94,6 +95,9 @@ describe("getting started", () => {
       first.provider.synced = true;
     });
     expect(first.useCounter.homeostate.getStatus().connected).toBe(true);
+    expect(first.doc.getMap("shared").toJSON()).toEqual({ count: 0 });
+    expect(first.button.disabled).toBe(false);
+    await act(async () => first.button.click());
     expect(first.doc.getMap("shared").toJSON()).toEqual({ count: 1 });
 
     const second = await openTab();
@@ -125,8 +129,13 @@ describe("getting started", () => {
     await act(async () => {
       second.provider.synced = false;
     });
-    expect(second.container.textContent).toContain(
-      "Connecting to the sync server",
-    );
+    expect(second.container.textContent).toContain("Offline");
+    await act(async () => second.button.click());
+    expect(second.doc.getMap("shared").toJSON()).toEqual({ count: 3 });
+    await act(async () => {
+      exchange(first.doc, second.doc);
+      second.provider.synced = true;
+    });
+    expect(first.container.textContent).toContain("Count: 3");
   });
 });
