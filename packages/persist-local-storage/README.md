@@ -34,7 +34,7 @@ const persistence = createPersistence(
 await persistence.whenLoaded;
 createSyncEngine({
   backend: createYjsBackend(doc, "shared"),
-  adapter,
+  adapter: storeAdapter, // your store's adapter
 }).connect();
 ```
 

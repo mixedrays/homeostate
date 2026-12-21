@@ -59,7 +59,7 @@ new WebsocketProvider("wss://sync.example.com", "todos", doc);
 await persistence.whenLoaded;
 const engine = createSyncEngine({
   backend: createYjsBackend(doc, "shared"),
-  adapter,
+  adapter: storeAdapter, // your store's adapter
 });
 engine.connect();
 ```
