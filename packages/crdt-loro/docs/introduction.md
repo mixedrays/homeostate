@@ -59,7 +59,8 @@ rejects remote state, so pass [`onError`](../../core/docs/sync-engine.md#reporti
 engine to handle such errors instead.
 
 Values are stored as `JSON.stringify` stores them; see
-[what synced state may hold](/docs/concepts#store-adapters).
+[what synced state may hold](/docs/concepts#store-adapters). They may nest up to 256 maps and
+lists deep below the synced map; a deeper one makes the write throw a `RangeError`.
 
 ## Strings and text
 
