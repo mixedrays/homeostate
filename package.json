@@ -15,6 +15,7 @@
     "build": "pnpm -r run build",
     "build:devtools": "pnpm --filter @homeostate/tool-devtools build",
     "typecheck": "pnpm --filter @homeostate/docs typegen && tsc -b && pnpm --filter @homeostate/playground-angular typecheck && pnpm --filter @homeostate/playground-vue typecheck && pnpm --filter @homeostate/playground-svelte typecheck",
+    "check:packages": "pnpm --filter './packages/*' run build && node scripts/check-packages.mjs",
     "test": "vitest run",
     "lint": "eslint .",
     "format": "prettier --write .",
