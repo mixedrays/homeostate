@@ -124,8 +124,8 @@ function OfflineNotice() {
       <AlertTitle>Offline. This tab is disconnected from sync.</AlertTitle>
       <AlertDescription>
         Edits stay in this tab and other tabs keep going without them. Hit{" "}
-        <span className="font-medium text-foreground">Go online</span> and both
-        sides merge, no edits lost.
+        <span className="font-medium text-foreground">Go online</span> to merge
+        this tab’s edits with the room.
       </AlertDescription>
     </Alert>
   );
