@@ -2,10 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { reaction } from "mobx";
 import { getSnapshot, onSnapshot, types } from "mobx-state-tree";
 import { createSyncEngine } from "@homeostate/core";
+import { createMemoryBackend } from "@homeostate/core/testing";
 import {
-  createMemoryBackend,
-  type MemoryBackend,
-} from "@homeostate/core/testing";
+  describeStoreAdapter,
+  threeTodos,
+  type TodoState,
+} from "@homeostate/core/conformance";
 import {
   createMobxStateTreeAdapter,
   type SnapshotValidationError,
@@ -14,128 +16,61 @@ import {
 const Todo = types.model("Todo", {
   id: types.identifier,
   title: types.string,
-  done: false,
+  completed: false,
 });
 
 const TodoStore = types
   .model("TodoStore", {
     todos: types.array(Todo),
-    filter: types.optional(types.string, "all"),
+    filterStatus: types.enumeration<TodoState["filterStatus"]>([
+      "all",
+      "active",
+      "completed",
+    ]),
+    searchTerm: types.string,
   })
   .actions((self) => ({
-    add(id: string, title: string) {
-      self.todos.push({ id, title });
+    toggleFirst() {
+      self.todos[0].completed = !self.todos[0].completed;
     },
-    toggle(id: string) {
-      const todo = self.todos.find((t) => t.id === id);
-      if (todo) todo.done = !todo.done;
+    search(term: string) {
+      self.searchTerm = term;
     },
-    reset(filter: string) {
+    reset() {
       self.todos.clear();
-      self.filter = filter;
+      self.filterStatus = "completed";
     },
   }));
 
-const createStore = () =>
-  TodoStore.create({
-    todos: [
-      { id: "1", title: "a" },
-      { id: "2", title: "b" },
-    ],
-  });
-
-const countingWrites = (backend: MemoryBackend) => {
-  const writes: unknown[] = [];
-  const counting: MemoryBackend = {
-    ...backend,
-    write: (next) => {
-      writes.push(next);
-      backend.write(next);
-    },
+describeStoreAdapter("MobX-State-Tree", (initial) => {
+  const store = TodoStore.create(initial);
+  return {
+    adapter: createMobxStateTreeAdapter(store),
+    view: () => store,
+    toggleFirst: store.toggleFirst,
+    search: store.search,
   };
-  return { backend: counting, writes };
-};
+});
 
 describe("MobxStateTreeAdapter", () => {
-  it("seeds the backend, writes actions, and applies remote changes", () => {
-    const store = createStore();
-    const backend = createMemoryBackend();
-    const engine = createSyncEngine({
-      backend,
-      adapter: createMobxStateTreeAdapter(store),
-    });
-
-    engine.connect();
-    expect(backend.read()).toEqual({
-      todos: [
-        { id: "1", title: "a", done: false },
-        { id: "2", title: "b", done: false },
-      ],
-      filter: "all",
-    });
-
-    store.toggle("2");
-    expect(
-      (backend.read() as { todos: { done: boolean }[] }).todos[1].done,
-    ).toBe(true);
-
-    backend.receive({
-      todos: [{ id: "3", title: "c", done: true }],
-      filter: "done",
-    });
-    expect(getSnapshot(store)).toEqual({
-      todos: [{ id: "3", title: "c", done: true }],
-      filter: "done",
-    });
-    expect(store.todos[0].done).toBe(true);
-  });
-
-  it("adopts a non-empty backend as the initial state", () => {
-    const store = createStore();
-    const backend = createMemoryBackend({ todos: [], filter: "active" });
-
-    createSyncEngine({
-      backend,
-      adapter: createMobxStateTreeAdapter(store),
-    }).connect();
-
-    expect(getSnapshot(store)).toEqual({ todos: [], filter: "active" });
-  });
-
   it("writes once per action even when the action mutates several fields", () => {
-    const store = createStore();
-    const { backend, writes } = countingWrites(createMemoryBackend());
-    createSyncEngine({
-      backend,
-      adapter: createMobxStateTreeAdapter(store),
-    }).connect();
-    expect(writes).toHaveLength(1);
-
-    store.reset("done");
-
-    expect(writes).toHaveLength(2);
-    expect(backend.read()).toEqual({ todos: [], filter: "done" });
-  });
-
-  it("reconciles remote changes onto existing instances by identifier", () => {
-    const store = createStore();
+    const store = TodoStore.create(threeTodos());
     const backend = createMemoryBackend();
+    const write = vi.spyOn(backend, "write");
     createSyncEngine({
       backend,
       adapter: createMobxStateTreeAdapter(store),
     }).connect();
-    const second = store.todos[1];
+    expect(write).toHaveBeenCalledTimes(1);
 
-    backend.receive({
-      todos: [
-        { id: "1", title: "a", done: true },
-        { id: "2", title: "b", done: false },
-      ],
-      filter: "all",
+    store.reset();
+
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(backend.read()).toEqual({
+      todos: [],
+      filterStatus: "completed",
+      searchTerm: "",
     });
-
-    expect(store.todos[0].done).toBe(true);
-    expect(store.todos[1]).toBe(second);
   });
 
   it("writes a field an afterAttach hook sets on a remotely inserted item", () => {
@@ -168,23 +103,6 @@ describe("MobxStateTreeAdapter", () => {
     expect(backend.read()).toEqual({ items: [{ id: "1", createdAt: 12345 }] });
     stop();
   });
-
-  it("stops both directions after disconnect", () => {
-    const store = createStore();
-    const backend = createMemoryBackend();
-    const engine = createSyncEngine({
-      backend,
-      adapter: createMobxStateTreeAdapter(store),
-    });
-    engine.connect();
-
-    engine.disconnect();
-    store.add("3", "c");
-    expect((backend.read() as { todos: unknown[] }).todos).toHaveLength(2);
-
-    backend.receive({ todos: [], filter: "all" });
-    expect(store.todos).toHaveLength(3);
-  });
 });
 
 describe("a remotely reordered list", () => {
@@ -192,7 +110,7 @@ describe("a remotely reordered list", () => {
   const items = Array.from({ length: size }, (_, i) => ({
     id: String(i),
     title: `t${i}`,
-    done: false,
+    completed: false,
   }));
 
   const setup = () => {
@@ -243,11 +161,11 @@ describe("a remotely reordered list", () => {
     const { store, backend, destroyed, before } = setup();
 
     backend.receive({
-      todos: [{ ...items[size - 1], done: true }, ...items.slice(0, -1)],
+      todos: [{ ...items[size - 1], completed: true }, ...items.slice(0, -1)],
     });
 
     expect(store.todos[0]).toBe(before[size - 1]);
-    expect(store.todos[0].done).toBe(true);
+    expect(store.todos[0].completed).toBe(true);
     expect(store.todos[1]).toBe(before[0]);
     expect(destroyed).toEqual([]);
   });
@@ -542,7 +460,7 @@ describe("an invalid remote snapshot", () => {
 
 describe("an array node", () => {
   it("is a type error, and makes connect throw before writing", () => {
-    const store = createStore();
+    const store = TodoStore.create(threeTodos());
     const backend = createMemoryBackend({ 0: { id: "3", title: "c" } });
     const write = vi.spyOn(backend, "write");
     // @ts-expect-error An array is not an object state; sync its parent.
@@ -555,6 +473,6 @@ describe("an array node", () => {
     );
 
     expect(write).not.toHaveBeenCalled();
-    expect(getSnapshot(store.todos)).toHaveLength(2);
+    expect(getSnapshot(store.todos)).toHaveLength(3);
   });
 });

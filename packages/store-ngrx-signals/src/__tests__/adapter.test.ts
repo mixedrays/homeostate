@@ -3,6 +3,10 @@ import { Injector } from "@angular/core";
 import { patchState, signalState } from "@ngrx/signals";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSyncEngine } from "@homeostate/core";
+import {
+  describeStoreAdapter,
+  immutableActions,
+} from "@homeostate/core/conformance";
 import { createMemoryBackend } from "@homeostate/core/testing";
 import { createNgrxSignalsAdapter } from "../index.js";
 
@@ -14,11 +18,11 @@ afterEach(() =>
     .forEach((cleanup) => cleanup()),
 );
 
-function setup(initialBackend?: object, seed = true) {
+function createSharedStore<S extends object>(shared: S) {
   const injector = Injector.create({ providers: [] });
   cleanups.push(() => injector.destroy());
   const store = signalState({
-    shared: { count: 0, label: "initial" } as { count: number; label?: string },
+    shared,
     panelOpen: false,
   });
   const adapter = createNgrxSignalsAdapter(store, {
@@ -26,6 +30,25 @@ function setup(initialBackend?: object, seed = true) {
     replace: (shared) => patchState(store, { shared }),
     injector,
   });
+  return { store, adapter, injector };
+}
+
+describeStoreAdapter("NgRx Signals", (initial) => {
+  const { store, adapter } = createSharedStore(initial);
+  return {
+    adapter,
+    view: () => store.shared(),
+    ...immutableActions((update) =>
+      patchState(store, { shared: update(store.shared()) }),
+    ),
+  };
+});
+
+function setup(initialBackend?: object, seed = true) {
+  const { store, adapter, injector } = createSharedStore<{
+    count: number;
+    label?: string;
+  }>({ count: 0, label: "initial" });
   const backend = createMemoryBackend(initialBackend);
   const write = vi.spyOn(backend, "write");
   const engine = createSyncEngine({ backend, adapter, seed });
@@ -35,17 +58,6 @@ function setup(initialBackend?: object, seed = true) {
 }
 
 describe("NgRx Signals adapter", () => {
-  it("syncs local state synchronously and applies remote changes without echo", () => {
-    const { store, backend, write } = setup();
-    expect(write).toHaveBeenCalledTimes(1);
-    patchState(store, { shared: { count: 1, label: "local" } });
-    expect(backend.read()).toEqual({ count: 1, label: "local" });
-    expect(write).toHaveBeenCalledTimes(2);
-    backend.receive({ count: 8, label: "remote" });
-    expect(store.shared()).toEqual({ count: 8, label: "remote" });
-    expect(write).toHaveBeenCalledTimes(2);
-  });
-
   it("adopts an existing room and preserves local-only state", () => {
     const { store, backend, write } = setup({ count: 9, label: "existing" });
     expect(store.shared.count()).toBe(9);
@@ -74,33 +86,6 @@ describe("NgRx Signals adapter", () => {
     expect(write).not.toHaveBeenCalled();
     patchState(store, { shared: { count: 4 } });
     expect(write).toHaveBeenCalledTimes(1);
-  });
-
-  it("disconnects and reconnects outside an Angular injection context", () => {
-    const { store, backend, engine, write } = setup();
-    engine.disconnect();
-    patchState(store, { shared: { count: 2 } });
-    backend.receive({ count: 3 });
-    expect(store.shared.count()).toBe(2);
-    engine.connect();
-    expect(store.shared.count()).toBe(3);
-    write.mockClear();
-    patchState(store, { shared: { count: 4 } });
-    expect(write).toHaveBeenCalledTimes(1);
-    expect(backend.read()).toEqual({ count: 4 });
-  });
-
-  it("unsubscribes each listener independently", () => {
-    const { store, adapter } = setup();
-    const first = vi.fn();
-    const second = vi.fn();
-    const unsubscribe = adapter.subscribe(first);
-    const unsubscribeSecond = adapter.subscribe(second);
-    unsubscribe();
-    patchState(store, { shared: { count: 5 } });
-    expect(first).not.toHaveBeenCalled();
-    expect(second).toHaveBeenCalledTimes(1);
-    unsubscribeSecond();
   });
 
   it("removes its watcher when the owning injector is destroyed", () => {

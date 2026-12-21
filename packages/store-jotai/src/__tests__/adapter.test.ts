@@ -7,8 +7,43 @@ import {
 } from "jotai/vanilla";
 import { atomWithReset, atomWithStorage } from "jotai/vanilla/utils";
 import { createSyncEngine, type StoreAdapter } from "@homeostate/core";
+import {
+  describeStoreAdapter,
+  immutableActions,
+} from "@homeostate/core/conformance";
 import { createMemoryBackend } from "@homeostate/core/testing";
 import { createJotaiAdapter } from "../index.js";
+
+describeStoreAdapter("Jotai atom", (initial) => {
+  const store = createStore();
+  const state = atom(initial);
+  return {
+    adapter: createJotaiAdapter(state, store),
+    view: () => store.get(state),
+    ...immutableActions((update) => store.set(state, update)),
+  };
+});
+
+describeStoreAdapter("Jotai record of atoms", (initial) => {
+  const store = createStore();
+  const todos = atom(initial.todos);
+  const searchTerm = atom(initial.searchTerm);
+  const filterStatus = atom(initial.filterStatus);
+  return {
+    adapter: createJotaiAdapter({ todos, searchTerm, filterStatus }, store),
+    view: () => ({
+      todos: store.get(todos),
+      searchTerm: store.get(searchTerm),
+      filterStatus: store.get(filterStatus),
+    }),
+    toggleFirst: () =>
+      store.set(todos, ([first, ...rest]) => [
+        { ...first, completed: !first.completed },
+        ...rest,
+      ]),
+    search: (term) => store.set(searchTerm, term),
+  };
+});
 
 interface Counter {
   count: number;
@@ -16,38 +51,6 @@ interface Counter {
 }
 
 describe("JotaiAdapter", () => {
-  it("seeds the backend, writes atom changes, and applies remote changes", () => {
-    const counterAtom = atom<Counter>({ count: 0, label: "a" });
-    const store = createStore();
-    const backend = createMemoryBackend();
-    const engine = createSyncEngine({
-      backend,
-      adapter: createJotaiAdapter(counterAtom, store),
-    });
-
-    engine.connect();
-    expect(backend.read()).toEqual({ count: 0, label: "a" });
-
-    store.set(counterAtom, (prev) => ({ ...prev, count: 1 }));
-    expect(backend.read()).toEqual({ count: 1, label: "a" });
-
-    backend.receive({ count: 5, label: "b" });
-    expect(store.get(counterAtom)).toEqual({ count: 5, label: "b" });
-  });
-
-  it("adopts a non-empty backend as the initial state", () => {
-    const counterAtom = atom<Counter>({ count: 0, label: "a" });
-    const store = createStore();
-    const backend = createMemoryBackend({ count: 7, label: "z" });
-
-    createSyncEngine({
-      backend,
-      adapter: createJotaiAdapter(counterAtom, store),
-    }).connect();
-
-    expect(store.get(counterAtom)).toEqual({ count: 7, label: "z" });
-  });
-
   it("uses the default store when none is given", () => {
     const counterAtom = atom<Counter>({ count: 0, label: "a" });
     const backend = createMemoryBackend();
@@ -107,24 +110,6 @@ describe("JotaiAdapter", () => {
 
     expect(store.get(rootAtom)).toEqual({ count: 10, label: "a" });
     expect(backend.read()).toEqual({ count: 10, label: "a" });
-  });
-
-  it("stops both directions after disconnect", () => {
-    const counterAtom = atom<Counter>({ count: 0, label: "a" });
-    const store = createStore();
-    const backend = createMemoryBackend();
-    const engine = createSyncEngine({
-      backend,
-      adapter: createJotaiAdapter(counterAtom, store),
-    });
-    engine.connect();
-
-    engine.disconnect();
-    store.set(counterAtom, { count: 1, label: "a" });
-    expect(backend.read()).toEqual({ count: 0, label: "a" });
-
-    backend.receive({ count: 9, label: "a" });
-    expect(store.get(counterAtom).count).toBe(1);
   });
 
   it("types the state from the atom's value, and rejects atoms it cannot write", () => {
@@ -268,34 +253,6 @@ describe("JotaiAdapter of a record of atoms", () => {
     createJotaiAdapter({ todos, writesAnother });
     // @ts-expect-error Every value must be an atom.
     createJotaiAdapter({ todos, count: 0 });
-  });
-
-  it("seeds the backend, writes atom changes, and applies remote changes", () => {
-    const atoms = todoAtoms();
-    const store = createStore();
-    const backend = createMemoryBackend();
-    createSyncEngine({
-      backend,
-      adapter: createJotaiAdapter(atoms, store),
-    }).connect();
-    expect(backend.read()).toEqual({
-      todos: [],
-      searchTerm: "",
-      filterStatus: "all",
-    });
-
-    store.set(atoms.searchTerm, "milk");
-    expect(backend.read()).toEqual({
-      todos: [],
-      searchTerm: "milk",
-      filterStatus: "all",
-    });
-
-    const milk = { id: "1", title: "Milk" };
-    backend.receive({ todos: [milk], searchTerm: "", filterStatus: "active" });
-    expect(store.get(atoms.todos)).toEqual([milk]);
-    expect(store.get(atoms.searchTerm)).toBe("");
-    expect(store.get(atoms.filterStatus)).toBe("active");
   });
 
   it("applies a remote change to three atoms with one notification and no write back", () => {
@@ -477,23 +434,5 @@ describe("JotaiAdapter of a record of atoms", () => {
     getDefaultStore().set(atoms.searchTerm, "milk");
 
     expect(backend.read()).toMatchObject({ searchTerm: "milk" });
-  });
-
-  it("stops both directions after disconnect", () => {
-    const atoms = todoAtoms();
-    const store = createStore();
-    const backend = createMemoryBackend();
-    const engine = createSyncEngine({
-      backend,
-      adapter: createJotaiAdapter(atoms, store),
-    });
-    engine.connect();
-
-    engine.disconnect();
-    store.set(atoms.searchTerm, "milk");
-    expect(backend.read()).toMatchObject({ searchTerm: "" });
-
-    backend.receive({ todos: [], searchTerm: "eggs", filterStatus: "all" });
-    expect(store.get(atoms.searchTerm)).toBe("milk");
   });
 });

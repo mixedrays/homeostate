@@ -1,8 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
 import { proxy, snapshot } from "valtio/vanilla";
-import { createSyncEngine, type SyncEvent } from "@homeostate/core";
+import { createSyncEngine } from "@homeostate/core";
+import { describeStoreAdapter } from "@homeostate/core/conformance";
 import { createMemoryBackend } from "@homeostate/core/testing";
 import { createValtioAdapter } from "../index.js";
+
+describeStoreAdapter("Valtio", (initial) => {
+  const state = proxy(initial);
+  return {
+    adapter: createValtioAdapter(state),
+    view: () => snapshot(state),
+    toggleFirst: () => {
+      state.todos[0].completed = !state.todos[0].completed;
+    },
+    search: (term) => {
+      state.searchTerm = term;
+    },
+  };
+});
 
 interface Todo {
   id: string;
@@ -22,57 +37,11 @@ const createTodos = () =>
     },
   });
 
-const plain = (state: ReturnType<typeof createTodos>) => {
-  const { todos, filter } = snapshot(state);
-  return { todos, filter };
-};
-
 /** Lets the write a mutation queued run. */
 const flush = (): Promise<void> => Promise.resolve();
 
 describe("ValtioAdapter", () => {
-  it("seeds the backend, writes proxy mutations, and applies remote changes", async () => {
-    const state = createTodos();
-    const backend = createMemoryBackend();
-    const engine = createSyncEngine({
-      backend,
-      adapter: createValtioAdapter(state),
-    });
-
-    engine.connect();
-    expect(backend.read()).toEqual(plain(state));
-
-    state.toggle("2");
-    await flush();
-    expect(backend.read()).toEqual({
-      todos: [
-        { id: "1", done: false },
-        { id: "2", done: true },
-      ],
-      filter: "all",
-    });
-
-    backend.receive({ todos: [{ id: "3", done: true }], filter: "done" });
-    expect(plain(state)).toEqual({
-      todos: [{ id: "3", done: true }],
-      filter: "done",
-    });
-    expect(typeof state.toggle).toBe("function");
-  });
-
-  it("adopts a non-empty backend as the initial state", () => {
-    const state = createTodos();
-    const backend = createMemoryBackend({ todos: [], filter: "active" });
-
-    createSyncEngine({
-      backend,
-      adapter: createValtioAdapter(state),
-    }).connect();
-
-    expect(plain(state)).toEqual({ todos: [], filter: "active" });
-  });
-
-  it("keeps the proxy mutable after remote changes and syncs those mutations back", async () => {
+  it("keeps proxy actions callable after a remote change", async () => {
     const state = createTodos();
     const backend = createMemoryBackend();
     createSyncEngine({
@@ -89,45 +58,6 @@ describe("ValtioAdapter", () => {
       todos: [{ id: "9", done: true }],
       filter: "all",
     });
-  });
-
-  it("preserves the identity of unchanged subtrees when applying remote changes", () => {
-    const state = createTodos();
-    const backend = createMemoryBackend();
-    createSyncEngine({
-      backend,
-      adapter: createValtioAdapter(state),
-    }).connect();
-    const untouched = snapshot(state).todos[1];
-
-    backend.receive({
-      todos: [
-        { id: "1", done: true },
-        { id: "2", done: false },
-      ],
-      filter: "all",
-    });
-
-    expect(snapshot(state).todos[0].done).toBe(true);
-    expect(snapshot(state).todos[1]).toBe(untouched);
-  });
-
-  it("stops both directions after disconnect", async () => {
-    const state = createTodos();
-    const backend = createMemoryBackend();
-    const engine = createSyncEngine({
-      backend,
-      adapter: createValtioAdapter(state),
-    });
-    engine.connect();
-
-    engine.disconnect();
-    state.filter = "done";
-    await flush();
-    expect((backend.read() as { filter: string }).filter).toBe("all");
-
-    backend.receive({ todos: [], filter: "active" });
-    expect(snapshot(state).filter).toBe("done");
   });
 
   it("writes a mutation after a microtask", async () => {
@@ -202,31 +132,6 @@ describe("ValtioAdapter", () => {
         expect(backend.read()).toEqual({ log: result });
       },
     );
-  });
-
-  it("writes nothing back and sends no local event for a remote change", async () => {
-    const state = createTodos();
-    const backend = createMemoryBackend();
-    const engine = createSyncEngine({
-      backend,
-      adapter: createValtioAdapter(state),
-    });
-    engine.connect();
-    const write = vi.spyOn(backend, "write");
-    const events: SyncEvent[] = [];
-    engine.subscribe((event) => events.push(event));
-
-    backend.receive({
-      todos: [
-        { id: "2", done: true },
-        { id: "1", done: false },
-      ],
-      filter: "done",
-    });
-    await flush();
-
-    expect(write).not.toHaveBeenCalled();
-    expect(events).toEqual(["remote"]);
   });
 
   it("keeps a mutation a remote change arrives before, merged with it", async () => {
