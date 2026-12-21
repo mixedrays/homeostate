@@ -32,6 +32,7 @@ import {
   threeTodos,
   todo,
   toggleTodo,
+  trackSubscriptions,
   type TestStore,
   type TodoState,
 } from "./helpers.js";
@@ -3234,23 +3235,6 @@ describe("createSyncEngine", () => {
   });
 
   describe("failed connect", () => {
-    /** Wraps `target.subscribe` and returns how many of its listeners are still attached. */
-    const trackSubscriptions = (target: {
-      subscribe: (listener: () => void) => () => void;
-    }): (() => number) => {
-      const subscribe = target.subscribe;
-      let active = 0;
-      target.subscribe = (listener) => {
-        const unsubscribe = subscribe(listener);
-        active += 1;
-        return () => {
-          active -= 1;
-          unsubscribe();
-        };
-      };
-      return () => active;
-    };
-
     it("removes the backend listener when the adapter subscription throws", () => {
       const backend = createMemoryBackend();
       const store = createTestStore({ a: 1 });

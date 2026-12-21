@@ -229,7 +229,10 @@ export interface SyncStatus {
 
 /** Keeps a store and a backend in sync, both ways, while connected; see `createSyncEngine`. */
 export interface SyncEngine {
-  /** Reconciles the store with the backend, then syncs both ways; does nothing while connected. */
+  /**
+   * Reconciles the store with the backend, then syncs both ways; does nothing while connected or
+   * while it runs, such as when a store subscriber calls it.
+   */
   connect: () => void;
   /** Stops syncing after a pending apply or queued write runs; does nothing while disconnected. */
   disconnect: () => void;

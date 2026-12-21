@@ -15,7 +15,11 @@ import {
   type SyncStatus,
 } from "../index.js";
 import { createMemoryBackend, type MemoryBackend } from "../testing.js";
-import { createTestStore, type TestStore } from "./helpers.js";
+import {
+  createTestStore,
+  trackSubscriptions,
+  type TestStore,
+} from "./helpers.js";
 
 /** Records each sync event of `engine`, with the status it reads as the event arrives. */
 const record = (engine: SyncEngine): [SyncEvent, SyncStatus][] => {
@@ -626,26 +630,52 @@ describe("sync status", () => {
     };
 
     describe("during connect", () => {
-      it("stays consistent when a store subscriber connects during reconciliation", () => {
+      it("ignores connect() from a store subscriber, and the outer connect() finishes", () => {
         const backend = createMemoryBackend({ count: 1 });
         const store = createTestStore({ count: 0 });
         const engine = createSyncEngine({ backend, adapter: store.adapter });
         onFirstStoreChange(store, () => engine.connect());
+        const backendSubscriptions = trackSubscriptions(backend);
+        const storeSubscriptions = trackSubscriptions(store.adapter);
+        const seen = record(engine);
 
         engine.connect();
 
-        expect(engine.getStatus().connected).toBe(true);
+        expect(seen).toEqual([["connect", { connected: true, failure: null }]]);
+        expect(backendSubscriptions()).toBe(1);
+        expect(storeSubscriptions()).toBe(1);
+
+        engine.disconnect();
+
+        expect(backendSubscriptions()).toBe(0);
+        expect(storeSubscriptions()).toBe(0);
       });
 
-      it("does nothing when a store subscriber disconnects during reconciliation, as disconnect() is then a no-op", () => {
+      it("ignores disconnect() from a store subscriber, and a failed write-back fails connect() once", () => {
+        const failure = new Error("write failed");
         const backend = createMemoryBackend({ count: 1 });
         const store = createTestStore({ count: 0 });
+        vi.spyOn(backend, "write").mockImplementation(() => {
+          throw failure;
+        });
         const engine = createSyncEngine({ backend, adapter: store.adapter });
-        onFirstStoreChange(store, () => engine.disconnect());
+        onFirstStoreChange(store, () => {
+          engine.disconnect();
+          store.update(() => ({ count: 2 }));
+        });
+        const backendSubscriptions = trackSubscriptions(backend);
+        const storeSubscriptions = trackSubscriptions(store.adapter);
+        const seen = record(engine);
 
-        engine.connect();
+        expect(() => engine.connect()).toThrow(failure);
 
-        expect(engine.getStatus().connected).toBe(true);
+        expect(seen.map(([event]) => event)).toEqual(["error"]);
+        expect(engine.getStatus()).toEqual({
+          connected: false,
+          failure: { error: failure, source: "backend" },
+        });
+        expect(backendSubscriptions()).toBe(0);
+        expect(storeSubscriptions()).toBe(0);
       });
 
       it("ends disconnected when a connect event listener disconnects", () => {
