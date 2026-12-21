@@ -1,34 +1,24 @@
-// The landing page's quick start, as markdown so it renders like the docs' code blocks, and its
-// benefits. landing.test.ts keeps the quick start in step with getting-started.md and checks
-// each benefit's link.
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { repoRoot } from "./paths.server.ts";
 
 export const INSTALL = `\`\`\`bash install
 npm install @homeostate/core @homeostate/store-zustand zustand@^5 @homeostate/crdt-yjs yjs@^13.6.0 y-websocket@^2.1.0
 \`\`\``;
 
-export const QUICKSTART = `\`\`\`ts title="src/counter.ts" {13,18-19}
-import * as Y from "yjs";
-import { WebsocketProvider } from "y-websocket";
-import { create } from "zustand";
-import { createYjsBackend } from "@homeostate/crdt-yjs";
-import { homeostate } from "@homeostate/store-zustand";
-
-type CounterState = { count: number; increment: () => void };
-
-const doc = new Y.Doc();
-const provider = new WebsocketProvider("ws://localhost:1234", "counter", doc);
-
-export const useCounter = create<CounterState>()(
-  homeostate(
-    (set) => ({
-      count: 0,
-      increment: () => set((state) => ({ count: state.count + 1 })),
-    }),
-    { backend: createYjsBackend(doc, "shared"), connect: "manual" },
+// Show the tested example up to the Vite-specific teardown.
+const counter = readFileSync(
+  path.join(
+    repoRoot,
+    "apps/playground-react/src/__tests__/fixtures/quickstart/counter.ts",
   ),
-);
+  "utf8",
+)
+  .split("if (import.meta.hot)")[0]
+  .trimEnd();
 
-provider.once("sync", () => useCounter.homeostate.connect());
+export const QUICKSTART = `\`\`\`ts title="src/counter.ts"
+${counter}
 \`\`\``;
 
 /** The "why" section; each `to` is a site path whose heading backs the claim. */

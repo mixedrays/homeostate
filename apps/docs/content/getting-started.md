@@ -70,21 +70,6 @@ export const provider = new WebsocketProvider(
   doc,
 );
 
-/** Resolves once the provider has received the room's state. */
-const synced = (provider: WebsocketProvider) =>
-  new Promise<void>((resolve) => {
-    if (provider.synced) {
-      resolve();
-      return;
-    }
-    const onSync = (isSynced: boolean) => {
-      if (!isSynced) return;
-      provider.off("sync", onSync);
-      resolve();
-    };
-    provider.on("sync", onSync);
-  });
-
 export const useCounter = create<CounterState>()(
   homeostate(
     (set) => ({
@@ -95,10 +80,18 @@ export const useCounter = create<CounterState>()(
   ),
 );
 
-synced(provider).then(() => useCounter.homeostate.connect());
+function connectWhenSynced(synced: boolean) {
+  if (!synced) return;
+  provider.off("sync", connectWhenSynced);
+  useCounter.homeostate.connect();
+}
+
+provider.on("sync", connectWhenSynced);
+connectWhenSynced(provider.synced);
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
+    provider.off("sync", connectWhenSynced);
     useCounter.homeostate.disconnect();
     provider.destroy();
     doc.destroy();
@@ -109,16 +102,10 @@ if (import.meta.hot) {
 The `homeostate` middleware syncs the store with `doc.getMap("shared")`. The `increment`
 function stays local, as every function does, so only `count` is shared.
 
-With `connect: "manual"`, the store touches the document only once the app calls
-`useCounter.homeostate.connect()`, here when `synced` resolves, once the provider has received the
-room's state. A joining tab then adopts the count already in the room instead of writing its
-initial zero over it, and the first tab in an empty room writes its count into it. Clicks before
-then are provisional: they change only this tab, and a count already in the room replaces them.
-`synced` checks `provider.synced` and the event's argument because `sync` does not fire again for
-a provider that has synced, and fires with `false` when it disconnects. Without a sync server the
-tab keeps waiting;
-[Waiting for the room](../../../packages/core/docs/sync-engine.md#waiting-for-the-room) describes
-how to start offline.
+With `connect: "manual"`, the store waits for the room before writing its initial zero.
+`connectWhenSynced` checks the current flag in case the provider is already synced and ignores
+`false` events. On the first successful sync the engine adopts the room's count, or seeds an
+empty room. It stays connected to the local document through later network outages.
 
 Every tab uses the same server URL, room name (`homeostate-counter`) and map name (`shared`).
 The final block cleans up the old store and connection when Vite reloads this module during
@@ -137,6 +124,7 @@ export default function App() {
   const count = useCounter((state) => state.count);
   const increment = useCounter((state) => state.increment);
   const [synced, setSynced] = useState(provider.synced);
+  const ready = useCounter.homeostate.getStatus().connected;
 
   useEffect(() => {
     provider.on("sync", setSynced);
@@ -148,14 +136,25 @@ export default function App() {
     <main>
       <h1>Shared counter</h1>
       <p role="status">
-        {synced ? "Connected" : "Connecting to the sync server…"}
+        {synced
+          ? "Connected"
+          : ready
+            ? "Offline"
+            : "Connecting to the sync server…"}
       </p>
       <p>Count: {count}</p>
-      <button onClick={increment}>Increment</button>
+      <button disabled={!ready} onClick={increment}>
+        Increment
+      </button>
     </main>
   );
 }
 ```
+
+The button stays disabled until the first sync. If the server goes away later, the
+button still works and the provider sends your edits when it reconnects. For a first
+start without a server, see
+[Waiting for the room](../../../packages/core/docs/sync-engine.md#waiting-for-the-room).
 
 ## Try two tabs
 
@@ -184,6 +183,12 @@ If the status stays on **Connecting**, check that the sync server is still runni
 > This example shares a numeric value. Simultaneous clicks can resolve to the same count;
 > it is not an additive CRDT counter that preserves every concurrent increment.
 
+## Try an offline merge
+
+The [React playground](../../playground-react/README.md) lets you edit different fields of
+one todo in two tabs while disconnected. Follow **Try an offline merge** in the demo to
+see both edits arrive together and inspect the document.
+
 ## Use another store or backend
 
 Homeostate has three pieces. Swap the Zustand adapter or Yjs backend for the packages your
@@ -204,14 +209,10 @@ app uses:
    [Loro](../../../packages/crdt-loro/docs/introduction.md) or
    [Automerge](../../../packages/crdt-automerge/docs/introduction.md).
 
-Every other store adapter uses `createSyncEngine` from core instead of the Zustand
-middleware; each package's introduction shows its setup.
+Each adapter's introduction shows how to connect its store.
 
 ## Next steps
 
-- Try the [React playground](https://github.com/mixedrays/homeostate/tree/main/apps/playground-react)
-  for todo and text-editing examples. From a checkout of this repository, run `pnpm install`
-  and `pnpm playground:react` to start it with its sync server.
 - [Concepts](./concepts.md) explains the engine and how `connect()` reconciles a store with
   an existing document.
 - [`@homeostate/core`](../../../packages/core/docs/introduction.md) covers the engine options.

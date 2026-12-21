@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { BENEFITS, INSTALL, QUICKSTART } from "../content/landing.server.ts";
 import { loadManifest } from "../content/manifest.server.ts";
-import { guidesDir, packagesDir } from "../content/paths.server.ts";
+import { guidesDir } from "../content/paths.server.ts";
 
 const guide = readFileSync(path.join(guidesDir, "getting-started.md"), "utf8");
 
@@ -22,23 +22,11 @@ describe("landing page quick start", () => {
 
   // The guide's counter.ts is typechecked and tested (playground-react quickstart.test.tsx).
   it("is the guide's src/counter.ts, trimmed", () => {
-    const counter = new Set(
-      fence(guide, 'ts title="src/counter.ts"').split("\n"),
-    );
-    const own = fence(QUICKSTART, "ts")
-      .split("\n")
-      .filter((line) => line !== "" && !counter.has(line));
-    // A one-line provider and store-zustand's documented way of connecting, instead of `synced`.
-    expect(own).toEqual([
-      "const doc = new Y.Doc();",
-      'const provider = new WebsocketProvider("ws://localhost:1234", "counter", doc);',
-      'provider.once("sync", () => useCounter.homeostate.connect());',
-    ]);
-    const docs = readFileSync(
-      path.join(packagesDir, "store-zustand/docs/introduction.md"),
-      "utf8",
-    );
-    expect(docs).toContain(own[2]);
+    const counter = fence(guide, 'ts title="src/counter.ts"');
+    const shown = fence(QUICKSTART, "ts");
+    expect(counter.startsWith(shown)).toBe(true);
+    expect(shown).toContain("connectWhenSynced(provider.synced)");
+    expect(shown).not.toContain("import.meta.hot");
   });
 });
 
