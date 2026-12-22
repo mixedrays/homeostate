@@ -206,7 +206,6 @@ const editValue = (value: unknown, random: Random): unknown => {
   return randomValue(random);
 };
 
-/** A value under one of the peer's synced keys, at a random depth, and its path. */
 const pickNode = (
   peer: Peer,
   random: Random,

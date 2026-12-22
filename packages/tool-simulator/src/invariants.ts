@@ -21,10 +21,7 @@ export type Invariant<S extends object = any> = (
 
 const valueAt = (state: unknown, path: Path): unknown =>
   path.reduce<unknown>(
-    (node, key) =>
-      node != null && hasOwn(node, String(key))
-        ? (node as Plain)[key]
-        : undefined,
+    (node, key) => (node as Plain | null | undefined)?.[key],
     state,
   );
 
