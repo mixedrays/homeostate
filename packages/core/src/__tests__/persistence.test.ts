@@ -571,7 +571,6 @@ describe("createPersistence", () => {
     expect(restored.ops()).toEqual(["lost"]);
   });
 
-  // An adapter call can fail before or after it returns its promise.
   describe.each<[string, (error: Error) => PersistenceAdapter["append"]]>([
     [
       "throws",
