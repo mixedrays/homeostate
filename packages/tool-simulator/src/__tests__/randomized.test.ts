@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { createStore } from "zustand/vanilla";
 import { createYjsBackend, createYjsPersistable } from "@homeostate/crdt-yjs";
@@ -8,6 +8,8 @@ import {
   createRandom,
   LostKeyError,
   randomEdit,
+  randomKeyEdit,
+  randomMove,
   runRandomized,
   type PeerSetup,
   type RandomAction,
@@ -268,6 +270,129 @@ describe("randomEdit", () => {
     expect(JSON.stringify(peer.syncedState())).not.toBe(before);
     network.destroy();
   });
+});
+
+describe("randomMove", () => {
+  const network = createNetwork({ seed: 21 });
+  const add = () => {};
+
+  /** Runs `randomMove` 200 times on a store that holds `state`; returns the store's states. */
+  const move = (state: Record<string, unknown>) => {
+    const store = createStore<Record<string, unknown>>(() => state);
+    const peer = network.addPeer({
+      adapter: createZustandAdapter(store),
+      ...createStandIn(network.peers.length),
+    });
+    const random = createRandom(21);
+    return Array.from({ length: 200 }, () => {
+      randomMove(peer, random);
+      return store.getState();
+    });
+  };
+
+  afterAll(() => network.destroy());
+
+  it("moves an item, reverses or sorts a list, keeping its items and the other keys", () => {
+    const list = [3, 1, 4, 2];
+    const states = move({ list, title: "x", meta: { a: 1 }, add });
+
+    const orders = new Set<string>();
+    for (const { list: moved, ...others } of states) {
+      expect([...(moved as number[])].sort()).toEqual([1, 2, 3, 4]);
+      expect(others).toEqual({ title: "x", meta: { a: 1 }, add });
+      orders.add(String(moved));
+    }
+    expect(orders).toContain("1,2,3,4");
+    expect(orders).toContain("4,3,2,1");
+    expect(orders.size).toBeGreaterThan(10);
+    expect(list).toEqual([3, 1, 4, 2]);
+  });
+
+  it("reaches a list nested under a synced key", () => {
+    const boards = [{ cards: [1, 2, 3], name: "x" }];
+    const states = move({ boards });
+
+    const orders = new Set(
+      states.map((state) => {
+        const [{ cards, name }] = state.boards as typeof boards;
+        expect(name).toBe("x");
+        expect([...cards].sort()).toEqual([1, 2, 3]);
+        return String(cards);
+      }),
+    );
+    expect(orders.size).toBeGreaterThan(1);
+  });
+
+  it("leaves a store without a list of two items as it is", () => {
+    const state = { empty: [], one: [1], title: "xy", meta: { a: 1, b: 2 } };
+    for (const after of move(state)) expect(after).toBe(state);
+    for (const after of move({ add })) expect(after).toEqual({ add });
+  });
+});
+
+describe("randomKeyEdit", () => {
+  it("adds and removes the store's synced keys, keeping its actions and local keys", () => {
+    const network = createNetwork({ seed: 22 });
+    const add = () => {};
+    // Holds a name `randomKeyEdit` adds, so it must not overwrite the action either.
+    const store = createStore<Record<string, unknown>>(() => ({
+      a: add,
+      b: "local",
+      title: "x",
+    }));
+    const peer = network.addPeer({
+      adapter: createZustandAdapter(store),
+      ...createStandIn(0),
+      config: { omit: ["b"] },
+    });
+    const random = createRandom(22);
+    let added = 0;
+    let removed = 0;
+
+    for (let i = 0; i < 100; i++) {
+      const before = store.getState();
+      randomKeyEdit(peer, random);
+      const after = store.getState();
+
+      expect(after).toMatchObject({ a: add, b: "local" });
+      const change = Object.keys(after).length - Object.keys(before).length;
+      if (change > 0) {
+        added++;
+        expect(after).toMatchObject(before);
+      } else {
+        removed++;
+        expect(before).toMatchObject(after);
+      }
+      expect(Math.abs(change)).toBe(1);
+    }
+
+    expect(added).toBeGreaterThan(0);
+    expect(removed).toBeGreaterThan(0);
+    expect(store.getState()).not.toHaveProperty("title");
+    network.destroy();
+  });
+
+  it.each(backends)(
+    "removes keys on %s that no peer reports as lost",
+    async (_name, docs) => {
+      let removed = 0;
+      const countRemoved: RandomAction<TodoState> = (peer, random) => {
+        const before = Object.keys(peer.adapter.getState()).length;
+        randomKeyEdit(peer, random);
+        if (Object.keys(peer.adapter.getState()).length < before) removed++;
+      };
+
+      await runRandomized({
+        seed: 23,
+        steps: 100,
+        actions: [randomEdit, randomMove, countRemoved],
+        network: { latency: [0, 20], reorder: true, dropRate: 0.1 },
+        createPeer: (index) => todoPeer(docs, index).setup,
+      });
+
+      expect(removed).toBeGreaterThan(5);
+    },
+  );
 });
 
 describe("createRandom", () => {

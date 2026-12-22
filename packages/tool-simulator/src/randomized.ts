@@ -4,7 +4,8 @@ import {
   type Peer,
   type PeerSetup,
 } from "./network.js";
-import type { Path } from "./compare.js";
+import { hasOwn, isRecord, type Path, type Plain } from "./compare.js";
+import type { Invariant } from "./invariants.js";
 import { createRandom, randomSeed, type Random } from "./random.js";
 
 /** One thing a step of a randomized run does to a peer's store. */
@@ -27,8 +28,17 @@ export interface RandomizedOptions<S extends object = any> {
   peers?: number;
   /** Defaults to 100. */
   steps?: number;
-  /** What a step may do to a random peer's store, one picked at random. Defaults to `[randomEdit]`. */
+  /**
+   * What a step may do to a random peer's store, one picked at random. Defaults to
+   * `[randomEdit]`. A seed replays a run only with the same list.
+   */
   actions?: readonly RandomAction<S>[];
+  /**
+   * Rules the peers' states must follow, called after every step with `settled: false`, and
+   * once with `settled: true` when the run has healed, settled and converged. A throw fails the
+   * run with the seed and step.
+   */
+  invariants?: readonly Invariant<S>[];
   /** Latency, drops, reordering and the lost key check, as for `createNetwork`. */
   network?: Omit<NetworkOptions, "seed">;
   /** Chance that a step cuts or restores a random link instead of changing a store. Defaults to 0.1. */
@@ -42,16 +52,17 @@ export interface RandomizedOptions<S extends object = any> {
  * peer converged. Each step changes a random peer's store with a random action, or cuts or
  * restores a random link, and lets some virtual time pass, so changes cross each other on
  * their way. Throughout, the network checks that no peer's store and document both lose a
- * synced key that no peer deleted, unless `network.checkLostKeys` is `false`.
+ * synced key that no peer deleted, unless `network.checkLostKeys` is `false`. The app's own
+ * rules go in `invariants`, since peers can converge on a state that breaks them.
  *
  * With a `dropRate`, the updates stores write in answer to the healing exchange can be dropped
  * too, so the run heals and settles again until a round drops nothing, at most 10 rounds, as a
  * provider that resyncs would.
  *
- * Rejects with an error that names the seed and step when a step throws, a peer loses a synced
- * key or the peers do not converge; pass that `seed` to replay the same run. When the last of
- * those rounds still dropped updates, the error says so. Give each document a fixed ID for runs
- * that replay exactly, such as `doc.clientID = index + 1` for Yjs.
+ * Rejects with an error that names the seed and step when a step or an invariant throws, a peer
+ * loses a synced key or the peers do not converge; pass that `seed` to replay the same run. When
+ * the last of those rounds still dropped updates, the error says so. Give each document a fixed
+ * ID for runs that replay exactly, such as `doc.clientID = index + 1` for Yjs.
  */
 export async function runRandomized<S extends object>(
   options: RandomizedOptions<S>,
@@ -62,6 +73,7 @@ export async function runRandomized<S extends object>(
     peers: peerCount = 3,
     steps = 100,
     actions = [randomEdit],
+    invariants = [],
     network: networkOptions,
     linkChangeRate = 0.1,
     stepInterval = 10,
@@ -77,6 +89,9 @@ export async function runRandomized<S extends object>(
     const peers = Array.from({ length: peerCount }, (_, index) =>
       network.addPeer(createPeer(index)),
     );
+    const checkInvariants = (settled: boolean): void => {
+      for (const invariant of invariants) invariant(peers, { settled });
+    };
 
     for (; step < steps; step++) {
       if (peers.length > 1 && random.chance(linkChangeRate)) {
@@ -88,6 +103,7 @@ export async function runRandomized<S extends object>(
         random.pick(actions)(random.pick(peers), random);
       }
       await network.advance(random.int(stepInterval + 1));
+      checkInvariants(false);
     }
 
     let dropping = true;
@@ -99,6 +115,7 @@ export async function runRandomized<S extends object>(
     }
     stillDropping = dropping;
     network.expectConverged();
+    checkInvariants(true);
   } catch (error) {
     const when =
       step < steps ? `at step ${step + 1} of ${steps}` : `after ${steps} steps`;
@@ -116,11 +133,6 @@ export async function runRandomized<S extends object>(
     network.destroy();
   }
 }
-
-type Plain = Record<string, unknown>;
-
-const isRecord = (value: unknown): value is Plain =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** Few keys, so peers often edit the same one at once. */
 const KEYS = ["a", "b", "c", "d"];
@@ -194,20 +206,15 @@ const editValue = (value: unknown, random: Random): unknown => {
   return randomValue(random);
 };
 
-/**
- * Makes one random change to the peer's store through `adapter.setState`, under one of the
- * synced keys it holds: adds or removes an array item or an object key, edits a string, or
- * replaces a value, at a random depth. It never adds or removes the store's own keys, and
- * leaves the others, actions included, as they are.
- *
- * Suits stores that take any JSON under their keys. For stores with a schema, such as
- * MobX-State-Tree models, pass actions that call the store's own API instead.
- */
-export const randomEdit: RandomAction = (peer, random) => {
+/** A value under one of the peer's synced keys, at a random depth, and its path. */
+const pickNode = (
+  peer: Peer,
+  random: Random,
+): { path: Path; node: unknown } | undefined => {
   const synced = peer.syncedState();
-  if (!isRecord(synced)) return;
+  if (!isRecord(synced)) return undefined;
   const keys = Object.keys(synced);
-  if (keys.length === 0) return;
+  if (keys.length === 0) return undefined;
 
   const path: Path = [random.pick(keys)];
   let node: unknown = synced[path[0]];
@@ -223,9 +230,86 @@ export const randomEdit: RandomAction = (peer, random) => {
     } else break;
   }
 
+  return { path, node };
+};
+
+/**
+ * Makes one random change to the peer's store through `adapter.setState`, under one of the
+ * synced keys it holds: adds or removes an array item or an object key, edits a string, or
+ * replaces a value, at a random depth. It never adds or removes the store's own keys, and
+ * leaves the others, actions included, as they are.
+ *
+ * Suits stores that take any JSON under their keys. For stores with a schema, such as
+ * MobX-State-Tree models, pass actions that call the store's own API instead.
+ */
+export const randomEdit: RandomAction = (peer, random) => {
+  const picked = pickNode(peer, random);
+  if (!picked) return;
+
   peer.adapter.setState(
-    updateIn(peer.adapter.getState(), path, (value) =>
+    updateIn(peer.adapter.getState(), picked.path, (value) =>
       editValue(value, random),
     ) as object,
   );
+};
+
+const moveItem = (list: unknown[], random: Random): unknown[] => {
+  const from = random.int(list.length);
+  const moved = list.slice();
+  const [item] = moved.splice(from, 1);
+  const to = random.int(moved.length);
+  moved.splice(to < from ? to : to + 1, 0, item);
+  return moved;
+};
+
+const sortByJson = (list: unknown[]): unknown[] =>
+  list
+    .map((item) => ({ item, text: JSON.stringify(item) ?? "null" }))
+    .sort((a, b) => (a.text < b.text ? -1 : a.text > b.text ? 1 : 0))
+    .map(({ item }) => item);
+
+/**
+ * Reorders one list in the peer's store through `adapter.setState`: moves an item, reverses the
+ * list or sorts it by each item's JSON text. It picks a value under a synced key at a random
+ * depth, as `randomEdit` does, and changes nothing when that is not a list of two or more items.
+ *
+ * Concurrent reorders can duplicate items while the peers still converge, so pair it with an
+ * invariant such as `uniqueBy`.
+ */
+export const randomMove: RandomAction = (peer, random) => {
+  const picked = pickNode(peer, random);
+  if (!picked || !Array.isArray(picked.node) || picked.node.length < 2) return;
+
+  const reorder = random.pick([
+    (list: unknown[]) => moveItem(list, random),
+    (list: unknown[]) => list.slice().reverse(),
+    sortByJson,
+  ]);
+  peer.adapter.setState(
+    updateIn(peer.adapter.getState(), picked.path, (list) =>
+      reorder(list as unknown[]),
+    ) as object,
+  );
+};
+
+/**
+ * Adds a top-level key to the peer's store, under one of a few names the store does not hold,
+ * or removes a synced one, through `adapter.setState`. It leaves the keys the peer does not
+ * sync, actions included, as they are.
+ *
+ * Suits stores that take any top-level key.
+ */
+export const randomKeyEdit: RandomAction = (peer, random) => {
+  const synced = peer.syncedState();
+  if (!isRecord(synced)) return;
+  const state = peer.adapter.getState() as Plain;
+  const removable = Object.keys(synced);
+  const addable = KEYS.filter((key) => !hasOwn(state, key));
+  if (removable.length === 0 && addable.length === 0) return;
+
+  const next = { ...state };
+  if (addable.length === 0 || (removable.length > 0 && random.chance(0.4)))
+    delete next[random.pick(removable)];
+  else next[random.pick(addable)] = randomValue(random);
+  peer.adapter.setState(next);
 };

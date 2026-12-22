@@ -245,6 +245,7 @@ await runRandomized({
 | `peers`          | `3`            | Number of peers                                                       |
 | `steps`          | `100`          | Number of steps                                                       |
 | `actions`        | `[randomEdit]` | What a step may do to a peer's store: `(peer, random) => void`        |
+| `invariants`     |                | [Rules of the app](#invariants) that the peers' states must follow    |
 | `network`        |                | `latency`, `dropRate`, `reorder`, `maxDeliveries` and `checkLostKeys` |
 | `linkChangeRate` | `0.1`          | Chance that a step cuts or restores a link instead                    |
 | `stepInterval`   | `10`           | Most virtual milliseconds between two steps                           |
@@ -294,8 +295,82 @@ An action may delete a store's top-level keys: it runs between deliveries, so th
 not count as a [lost key](#lost-keys) when it reaches the other peers. An action that deletes
 them on a Yjs document directly, such as an undo, needs `documentKeys` on each peer.
 
+`randomMove` and `randomKeyEdit` make changes `randomEdit` never does. Add them to `actions`
+to use them:
+
+- `randomMove` picks a value as `randomEdit` does and, when it is a list of two or more items,
+  moves an item, reverses the list or sorts it by each item's JSON text. Concurrent reorders
+  can [duplicate items](/docs/concepts#lists-under-concurrency), so pair it with an
+  [invariant](#invariants).
+- `randomKeyEdit` adds a top-level key under one of a few names, or removes a synced one. It
+  leaves the keys the peer does not sync, actions included, as they are.
+
+A seed names a run only for the same list of `actions`: adding, removing or reordering them
+changes what every seed does.
+
 `createRandom(seed)` makes the same kind of seeded source: `next()`, `int(max)`, `chance(p)`
 and `pick(items)`.
+
+### Invariants
+
+Peers can converge on a state that is wrong for the app, such as a list with the same todo
+twice. `invariants` takes the app's own rules, functions that throw when the peers' states
+break them. `uniqueBy(path, key)` makes one: every peer's list at `path`, a top-level key or an
+array of keys and indexes, has at most one item per value of `key`. It ignores items without
+`key` and peers with no list at `path`.
+
+```ts
+import {
+  randomEdit,
+  randomMove,
+  runRandomized,
+  uniqueBy,
+} from "@homeostate/tool-simulator";
+
+await runRandomized({
+  createPeer,
+  actions: [randomEdit, randomMove],
+  invariants: [uniqueBy("todos", "id")],
+});
+```
+
+A broken rule fails the run with its seed and step, and the thrown error as the `cause`:
+
+```text
+Randomized run failed at step 14 of 100; pass `seed: 7` to replay it.
+peer-1: todos has two items with id 4, at 3 and 5.
+```
+
+The run calls each invariant as `(peers, { settled })` after every step, with `settled: false`,
+and once more with `settled: true` when the peers have converged. A rule about one peer's state,
+such as a tuple's length, can hold at every call. Between steps peers still lack each other's
+changes, so a rule that compares peers, or holds only for merged state, checks `settled`:
+
+```ts
+import type { Invariant } from "@homeostate/tool-simulator";
+
+type Synced = { range?: number[]; todos?: { title: string }[] };
+
+const rangeIsAPair: Invariant = (peers) => {
+  for (const peer of peers) {
+    const { range } = peer.syncedState() as Synced;
+    if (range && range.length !== 2)
+      throw new Error(`${peer.name}: range has ${range.length} items.`);
+  }
+};
+
+const todosAreSorted: Invariant = (peers, { settled }) => {
+  if (!settled) return;
+  for (const peer of peers) {
+    const { todos = [] } = peer.syncedState() as Synced;
+    if (todos.some((todo, i) => i > 0 && todos[i - 1].title > todo.title))
+      throw new Error(`${peer.name}: todos are not sorted by title.`);
+  }
+};
+```
+
+Invariants run synchronously: a returned promise is not awaited. They should only read the
+peers, since changing a store would change the run.
 
 ## Peers that join
 
