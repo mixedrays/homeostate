@@ -1118,7 +1118,6 @@ describe("createPersistence", () => {
         compactAfter: 100,
       });
       await persistence.whenLoaded;
-      // A Node provider's receive buffer: `Buffer.slice()` returns a view of it.
       const receive = Buffer.from([1, 7, 2]);
       emit(receive.subarray(1, 2));
       receive.fill(9);
@@ -1165,9 +1164,8 @@ describePersistenceAdapter(
   },
 );
 
-// `Buffer.slice()` returns a view, so these cover copies that `Uint8Array.slice()` hides.
+// `Buffer.slice()` returns a view, so persistence copies with `new Uint8Array()`.
 describe("createMemoryPersistenceAdapter with Node Buffer views", () => {
-  /** A view of bytes 1 and 2 inside a wider buffer. */
   const view = () => {
     const backing = Buffer.from([9, 1, 2, 9]);
     return { backing, update: backing.subarray(1, 3) };
