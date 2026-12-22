@@ -1097,6 +1097,37 @@ describe("createPersistence", () => {
       expect(received).not.toContainEqual([9]);
     });
 
+    it("hands a delayed append the owned copy of a Buffer view", async () => {
+      const { doc, emit } = emitting();
+      const memory = createMemoryPersistenceAdapter();
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const received: number[][] = [];
+      const storage: PersistenceAdapter = {
+        ...memory,
+        append: async (key, update) => {
+          await gate;
+          received.push([...update]);
+          await memory.append(key, update);
+        },
+      };
+      const persistence = createPersistence(doc, storage, {
+        key: "room",
+        compactAfter: 100,
+      });
+      await persistence.whenLoaded;
+      // A Node provider's receive buffer: `Buffer.slice()` returns a view of it.
+      const receive = Buffer.from([1, 7, 2]);
+      emit(receive.subarray(1, 2));
+      receive.fill(9);
+      release();
+      await persistence.destroy();
+
+      expect(received).toEqual([[7]]);
+    });
+
     it("hands a retried append the owned copy", async () => {
       const { doc, emit } = emitting();
       const memory = createMemoryPersistenceAdapter();
@@ -1133,3 +1164,44 @@ describePersistenceAdapter(
     shared.adapter = createMemoryPersistenceAdapter();
   },
 );
+
+// `Buffer.slice()` returns a view, so these cover copies that `Uint8Array.slice()` hides.
+describe("createMemoryPersistenceAdapter with Node Buffer views", () => {
+  /** A view of bytes 1 and 2 inside a wider buffer. */
+  const view = () => {
+    const backing = Buffer.from([9, 1, 2, 9]);
+    return { backing, update: backing.subarray(1, 3) };
+  };
+  const stored = async (adapter: PersistenceAdapter) =>
+    (await adapter.load("doc")).updates.map((update) => [...update]);
+
+  it("isolates an appended view", async () => {
+    const adapter = createMemoryPersistenceAdapter();
+    const { backing, update } = view();
+    await adapter.append("doc", update);
+    backing.fill(7);
+
+    expect(await stored(adapter)).toEqual([[1, 2]]);
+  });
+
+  it("isolates a compacted view", async () => {
+    const adapter = createMemoryPersistenceAdapter();
+    const { backing, update } = view();
+    await adapter.compact("doc", update, 0);
+    backing.fill(7);
+
+    expect(await stored(adapter)).toEqual([[1, 2]]);
+  });
+
+  it.each(["append", "compact"] as const)(
+    "returns independent bytes from every load after %s of a Buffer",
+    async (method) => {
+      const adapter = createMemoryPersistenceAdapter();
+      await adapter[method]("doc", view().update, 0);
+      const [first] = (await adapter.load("doc")).updates;
+      first.fill(7);
+
+      expect(await stored(adapter)).toEqual([[1, 2]]);
+    },
+  );
+});
