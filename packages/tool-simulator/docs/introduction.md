@@ -319,26 +319,43 @@ break them. `uniqueBy(path, key)` makes one: every peer's list at `path`, a top-
 array of keys and indexes, has at most one item per value of `key`. It ignores items without
 `key` and peers with no list at `path`.
 
+This run fails, since concurrent moves duplicate todos. The first peer brings the list, and the
+others receive it:
+
 ```ts
 import {
-  randomEdit,
   randomMove,
   runRandomized,
   uniqueBy,
 } from "@homeostate/tool-simulator";
 
 await runRandomized({
-  createPeer,
-  actions: [randomEdit, randomMove],
+  seed: 7,
+  createPeer: (index) => {
+    const doc = new Y.Doc();
+    doc.clientID = index + 1;
+    const todos = [3, 1, 2, 5, 4].map((id) => ({ id }));
+    const store = createStore(() => (index === 0 ? { todos } : {}));
+    return {
+      adapter: createZustandAdapter(store),
+      backend: createYjsBackend(doc, "shared"),
+      doc: createYjsPersistable(doc),
+    };
+  },
+  actions: [randomMove],
   invariants: [uniqueBy("todos", "id")],
+  network: { latency: [0, 20] },
 });
 ```
+
+`randomEdit` changes ids like any other value, so it can make two items share one without any
+sync fault: pair `uniqueBy` with `randomMove` or the app's own actions instead.
 
 A broken rule fails the run with its seed and step, and the thrown error as the `cause`:
 
 ```text
-Randomized run failed at step 14 of 100; pass `seed: 7` to replay it.
-peer-1: todos has two items with id 4, at 3 and 5.
+Randomized run failed at step 8 of 100; pass `seed: 7` to replay it.
+peer-0: todos has two items with id 3, at 0 and 4.
 ```
 
 The run calls each invariant as `(peers, { settled })` after every step, with `settled: false`,
