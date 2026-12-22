@@ -571,29 +571,104 @@ describe("createPersistence", () => {
     expect(restored.ops()).toEqual(["lost"]);
   });
 
-  it("reports a failed append and stores it again with a compaction after the next append", async () => {
-    const error = new Error("quota exceeded");
-    const onError = vi.fn();
-    const memory = createMemoryPersistenceAdapter();
-    const adapter: PersistenceAdapter = {
-      ...memory,
-      append: vi.fn(memory.append).mockRejectedValueOnce(error),
-    };
-    const doc = createToyDoc();
-    const persistence = createPersistence(doc, adapter, {
-      key: "doc",
-      onError,
+  // An adapter call can fail before or after it returns its promise.
+  describe.each<[string, (error: Error) => PersistenceAdapter["append"]]>([
+    [
+      "throws",
+      (error) => () => {
+        throw error;
+      },
+    ],
+    ["returns a rejected promise", (error) => () => Promise.reject(error)],
+  ])("when append %s", (_, failing) => {
+    it("reports a failed append and stores it again with a compaction after the next append", async () => {
+      const error = new Error("quota exceeded");
+      const onError = vi.fn();
+      const memory = createMemoryPersistenceAdapter();
+      const adapter: PersistenceAdapter = {
+        ...memory,
+        append: vi.fn(memory.append).mockImplementationOnce(failing(error)),
+      };
+      const doc = createToyDoc();
+      const persistence = createPersistence(doc, adapter, {
+        key: "doc",
+        onError,
+      });
+      await persistence.whenLoaded;
+
+      doc.add("lost");
+      doc.add("kept");
+      // stats() waits for the writes but, unlike flush(), repairs nothing.
+      await persistence.stats();
+      expect(memory.size("doc")).toBe(1);
+
+      await expect(persistence.flush()).resolves.toBeUndefined();
+
+      expect(onError).toHaveBeenCalledOnce();
+      expect(onError).toHaveBeenCalledWith(error);
+      expect((await restore(memory)).doc.ops()).toEqual(["kept", "lost"]);
     });
-    await persistence.whenLoaded;
 
-    doc.add("lost");
-    doc.add("kept");
-    await expect(persistence.flush()).resolves.toBeUndefined();
+    it.each(["flush", "destroy"] as const)(
+      "stores a failed append no later append repaired with a compaction on %s",
+      async (barrier) => {
+        const onError = vi.fn();
+        const memory = createMemoryPersistenceAdapter();
+        const error = new Error("quota exceeded");
+        const append = vi
+          .fn(memory.append)
+          .mockImplementationOnce(failing(error));
+        const doc = createToyDoc();
+        const persistence = createPersistence(
+          doc,
+          { ...memory, append },
+          { key: "doc", onError },
+        );
+        // Otherwise the initial snapshot would already hold the update.
+        await persistence.flush();
+        doc.add("lost");
 
-    expect(onError).toHaveBeenCalledOnce();
-    expect(onError).toHaveBeenCalledWith(error);
-    expect(memory.size("doc")).toBe(1);
-    expect((await restore(memory)).doc.ops()).toEqual(["kept", "lost"]);
+        await expect(persistence[barrier]()).resolves.toBeUndefined();
+
+        expect(onError).toHaveBeenCalledOnce();
+        expect(onError).toHaveBeenCalledWith(error);
+        expect(memory.size("doc")).toBe(1);
+        expect((await restore(memory)).doc.ops()).toEqual(["lost"]);
+      },
+    );
+
+    it("keeps rejecting barriers with a failed append's error while compacting fails, trying once each", async () => {
+      const error = new Error("quota exceeded");
+      const compactError = new Error("still full");
+      const onError = vi.fn();
+      const memory = createMemoryPersistenceAdapter();
+      const append = vi
+        .fn(memory.append)
+        .mockImplementationOnce(failing(error));
+      const compact = vi.fn(memory.compact);
+      const doc = createToyDoc();
+      const persistence = createPersistence(
+        doc,
+        { ...memory, append, compact },
+        { key: "doc", onError },
+      );
+      await persistence.flush();
+      compact.mockRejectedValue(compactError);
+      doc.add("lost");
+      await vi.waitFor(() => expect(onError).toHaveBeenCalled());
+
+      const barriers = [persistence.flush(), persistence.flush()];
+      await expect(barriers[0]).rejects.toBe(error);
+      await expect(barriers[1]).rejects.toBe(error);
+      await expect(persistence.destroy()).rejects.toBe(error);
+
+      expect(onError.mock.calls).toEqual([
+        [error],
+        [compactError],
+        [compactError],
+        [compactError],
+      ]);
+    });
   });
 
   it("compacts once after a failed append, not after every later one, when the compaction fails too", async () => {
@@ -654,61 +729,6 @@ describe("createPersistence", () => {
       "lost",
       "other",
       "peer",
-    ]);
-  });
-
-  it.each(["flush", "destroy"] as const)(
-    "stores a failed append no later append repaired with a compaction on %s",
-    async (barrier) => {
-      const onError = vi.fn();
-      const memory = createMemoryPersistenceAdapter();
-      const append = vi
-        .fn(memory.append)
-        .mockRejectedValueOnce(new Error("quota exceeded"));
-      const doc = createToyDoc();
-      const persistence = createPersistence(
-        doc,
-        { ...memory, append },
-        { key: "doc", onError },
-      );
-      doc.add("lost");
-
-      await expect(persistence[barrier]()).resolves.toBeUndefined();
-
-      expect(onError).toHaveBeenCalledOnce();
-      expect(memory.size("doc")).toBe(1);
-      expect((await restore(memory)).doc.ops()).toEqual(["lost"]);
-    },
-  );
-
-  it("keeps rejecting barriers with a failed append's error while compacting fails, trying once each", async () => {
-    const error = new Error("quota exceeded");
-    const compactError = new Error("still full");
-    const onError = vi.fn();
-    const memory = createMemoryPersistenceAdapter();
-    const append = vi.fn(memory.append).mockRejectedValueOnce(error);
-    const compact = vi.fn(memory.compact);
-    const doc = createToyDoc();
-    const persistence = createPersistence(
-      doc,
-      { ...memory, append, compact },
-      { key: "doc", onError },
-    );
-    await persistence.flush();
-    compact.mockRejectedValue(compactError);
-    doc.add("lost");
-    await vi.waitFor(() => expect(onError).toHaveBeenCalled());
-
-    const barriers = [persistence.flush(), persistence.flush()];
-    await expect(barriers[0]).rejects.toBe(error);
-    await expect(barriers[1]).rejects.toBe(error);
-    await expect(persistence.destroy()).rejects.toBe(error);
-
-    expect(onError.mock.calls).toEqual([
-      [error],
-      [compactError],
-      [compactError],
-      [compactError],
     ]);
   });
 

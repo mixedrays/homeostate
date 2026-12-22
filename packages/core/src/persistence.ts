@@ -150,7 +150,12 @@ export function createPersistence(
     // Copy now: the producer may reuse its buffer once this callback returns.
     const owned = update.slice();
     void enqueue(async () => {
-      await adapter.append(key, owned).catch(unstored);
+      // Not `.catch`: an adapter may throw before it returns its promise.
+      try {
+        await adapter.append(key, owned);
+      } catch (error) {
+        unstored(error);
+      }
       if (++appended >= compactAfter || repairDue) await compact();
     });
   });
