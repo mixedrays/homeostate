@@ -225,10 +225,15 @@ describe("uniqueBy", () => {
     expect(check(uniqueBy("todos", "id"), { todos })).not.toThrow();
   });
 
-  it.each([[["missing"]], [["missing", 0, "cards"]], [["title", "length", 0]]])(
-    "accepts a path that leads nowhere: %j",
-    (path) => {
-      expect(check(uniqueBy(path, "id"), { title: "x" })).not.toThrow();
-    },
-  );
+  it.each([
+    [["missing"]],
+    [["missing", 0, "cards"]],
+    [["boards", 0, "cards"]],
+    [["title", "length", 0]],
+    [["constructor", "prototype"]],
+    [["list", "__proto__"]],
+  ])("accepts a path that leads nowhere: %j", (path) => {
+    const state = { title: "x", boards: null, list: [1, 1] };
+    expect(check(uniqueBy(path, "id"), state)).not.toThrow();
+  });
 });

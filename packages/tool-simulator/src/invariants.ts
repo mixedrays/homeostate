@@ -4,6 +4,7 @@ import {
   hasOwn,
   isRecord,
   type Path,
+  type Plain,
 } from "./compare.js";
 import type { Peer } from "./network.js";
 
@@ -21,8 +22,8 @@ export type Invariant<S extends object = any> = (
 const valueAt = (state: unknown, path: Path): unknown =>
   path.reduce<unknown>(
     (node, key) =>
-      node !== null && typeof node === "object" && hasOwn(node, String(key))
-        ? (node as Record<string | number, unknown>)[key]
+      node != null && hasOwn(node, String(key))
+        ? (node as Plain)[key]
         : undefined,
     state,
   );
@@ -30,11 +31,16 @@ const valueAt = (state: unknown, path: Path): unknown =>
 /**
  * An invariant: every peer's list at `path` has at most one item per value of `key`. `path` is
  * a synced top-level key, or an array of keys and indexes. Items without `key` are ignored, and
- * so is a peer with no list at `path`.
+ * so is a peer with no list at `path`. `randomEdit` changes ids like any other value, so use
+ * `randomMove` or the app's own actions with it.
  *
  * @example
  * ```typescript
- * await runRandomized({ createPeer, invariants: [uniqueBy("todos", "id")] });
+ * await runRandomized({
+ *   createPeer,
+ *   actions: [randomMove],
+ *   invariants: [uniqueBy("todos", "id")],
+ * });
  * ```
  */
 export function uniqueBy(

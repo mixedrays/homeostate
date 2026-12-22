@@ -130,6 +130,24 @@ describe("runRandomized", () => {
     );
   });
 
+  it("makes random edits unless given other actions", async () => {
+    const run = async (actions?: RandomAction[]) => {
+      const states: unknown[] = [];
+      await runRandomized({
+        createPeer: (index) => todoPeer(yjs, index).setup,
+        seed: 16,
+        steps: 30,
+        actions,
+        invariants: [
+          (peers) => states.push(peers.map((peer) => peer.syncedState())),
+        ],
+      });
+      return states;
+    };
+
+    expect(await run()).toEqual(await run([randomEdit]));
+  });
+
   it("names the step that threw", async () => {
     let calls = 0;
     const failing: RandomAction<TodoState> = () => {
@@ -276,7 +294,10 @@ describe("randomMove", () => {
   const network = createNetwork({ seed: 21 });
   const add = () => {};
 
-  /** Runs `randomMove` 200 times on a store that holds `state`; returns the store's states. */
+  /**
+   * Runs `randomMove` 200 times on a store that holds `state`, checking that it changes no
+   * state in place; returns the store's states.
+   */
   const move = (state: Record<string, unknown>) => {
     const store = createStore<Record<string, unknown>>(() => state);
     const peer = network.addPeer({
@@ -285,7 +306,10 @@ describe("randomMove", () => {
     });
     const random = createRandom(21);
     return Array.from({ length: 200 }, () => {
+      const before = store.getState();
+      const copy = structuredClone(peer.syncedState());
       randomMove(peer, random);
+      expect(before).toMatchObject(copy as object);
       return store.getState();
     });
   };
@@ -305,7 +329,6 @@ describe("randomMove", () => {
     expect(orders).toContain("1,2,3,4");
     expect(orders).toContain("4,3,2,1");
     expect(orders.size).toBeGreaterThan(10);
-    expect(list).toEqual([3, 1, 4, 2]);
   });
 
   it("reaches a list nested under a synced key", () => {
