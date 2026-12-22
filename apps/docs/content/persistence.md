@@ -36,8 +36,8 @@ npm install @homeostate/persist-indexeddb
 
 ## Usage
 
-For a networked room, wait for the local restore and the first successful provider
-sync. This example uses the [`synced` helper](../../../packages/core/docs/sync-engine.md#what-a-providers-sync-tells),
+Connect once the local restore finishes. If nothing was stored, also wait for the first
+successful provider sync, so the store's defaults don't compete with the room. This example uses the [`synced` helper](../../../packages/core/docs/sync-engine.md#what-a-providers-sync-tells),
 your store adapter and your app's recovery UI.
 
 ```ts
@@ -61,7 +61,7 @@ const engine = createSyncEngine({
 
 const loaded = await persistence.whenLoaded;
 if (loaded.status === "loaded" || loaded.status === "empty") {
-  await synced(provider);
+  if (loaded.status === "empty") await synced(provider);
   engine.connect();
 } else {
   showRecovery(loaded);
@@ -69,8 +69,8 @@ if (loaded.status === "loaded" || loaded.status === "empty") {
 ```
 
 The whole document is stored, including shared types outside the synced map.
-A local-only app can skip the provider and its wait. For an offline start with a
-provider, see [Waiting for the provider too](#waiting-for-the-provider-too).
+A local-only app can skip the provider and its wait. For a first visit that must start
+offline, see [Waiting for the provider too](#waiting-for-the-provider-too).
 
 With Zustand middleware, create the store with `connect: "manual"` and use
 `useTodos.homeostate.connect()` in place of `engine.connect()` above.
@@ -90,16 +90,19 @@ For Jotai's `atomWithSync`, mount the atom at the point where you would call `en
 
 `whenLoaded` tells that the stored document is back, not that the room's state has
 arrived. On a first visit nothing is stored, so a peer that seeds then competes with a populated
-room. The example above waits indefinitely if the server is unreachable. An app that must start offline
+room. The example above therefore waits for the provider on a first visit, indefinitely if the
+server is unreachable; a restored document connects at once. An app whose first visit must work offline
 can race the provider against a timeout, which trades safety for an offline start: if the room's
 state arrives after the timeout, its values compete with what this peer seeded.
 
 ```ts
-// Replace the provider wait inside the successful restore branch.
-await Promise.race([
-  synced(provider),
-  new Promise((resolve) => setTimeout(resolve, 3000)),
-]);
+// Replaces the provider wait in the example above.
+if (loaded.status === "empty") {
+  await Promise.race([
+    synced(provider),
+    new Promise((resolve) => setTimeout(resolve, 3000)),
+  ]);
+}
 ```
 
 ## Checking what was restored
@@ -167,7 +170,11 @@ const stored = new IndexeddbPersistence("todos", doc);
 const provider = new WebsocketProvider("wss://sync.example.com", "todos", doc);
 
 await stored.whenSynced;
-await synced(provider);
+// Give the room a moment, but still start offline.
+await Promise.race([
+  synced(provider),
+  new Promise((resolve) => setTimeout(resolve, 3000)),
+]);
 createSyncEngine({
   backend: createYjsBackend(doc, "shared"),
   adapter: storeAdapter,
