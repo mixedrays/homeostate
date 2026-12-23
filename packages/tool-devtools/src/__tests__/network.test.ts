@@ -109,7 +109,6 @@ describe("createNetworkLink", () => {
     expect(link.getSnapshot().outgoing).toBe(0);
   });
 
-  // `Buffer.slice()` returns a view, so the link copies with `new Uint8Array()`.
   it.each([
     ["a whole Buffer", () => Buffer.from([7])],
     ["a Buffer subarray", () => Buffer.from([1, 7, 2]).subarray(1, 2)],
