@@ -21,11 +21,14 @@ interface Row {
   update: Uint8Array;
 }
 
-/** A view on part of a buffer would store the whole buffer. */
+/**
+ * A view on part of a buffer would store the whole buffer. Not `slice()`, which a subclass
+ * may override to return a view.
+ */
 const exact = (bytes: Uint8Array): Uint8Array =>
   bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
     ? bytes
-    : bytes.slice();
+    : new Uint8Array(bytes);
 
 const completion = (tx: IDBTransaction): Promise<void> =>
   new Promise((resolve, reject) => {
