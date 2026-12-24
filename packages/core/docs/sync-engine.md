@@ -180,8 +180,8 @@ happens for code that changes the store in the same task as a remote update; a l
 such as `requestAnimationFrame`, lets user input fall in the window too. A remote change that
 another listener hears of before the engine does is applied the same way, with or without
 `schedule`; see
-[SyncEngine](#syncengine). `disconnect()` also runs a pending apply, and a flush called after
-it does nothing.
+[SyncEngine](#syncengine). So is one that [failed to reach the store](#a-remote-change-that-fails).
+`disconnect()` also runs a pending apply, and a flush called after it does nothing.
 
 A local change waiting for a [batched write](#batched-writes) is merged into a remote apply in the
 same way.
@@ -208,7 +208,7 @@ the remote change both moved and changed, and where it falls back to their posit
 Keys the store keeps local take no part: the merge reads no backend value into them. The merged state
 goes through `setState`, and what the store holds afterwards is written once, as a local change,
 with the backend's state as `previous`; the event it sends is `"remote"`, as for every local
-change that runs a pending apply. After a backend read or write threw, the engine no longer knows
+change that runs a pending apply. After a backend write threw, the engine no longer knows
 what the backend held, so it cannot tell which side changed what: the pending changes then
 replace what the local change did to synced keys, rather than the write reverting them for every
 peer.
@@ -226,8 +226,8 @@ concurrent insert duplicates items. For such an adapter the engine batches local
 - A remote change applied while the write waits is merged with the waiting local change, as a
   local change is merged into a pending apply (see
   [Coalescing remote changes](#coalescing-remote-changes)), and the merged state is written at
-  once, in place of the queued write. A local change that runs a pending apply when its write
-  runs merges the same way.
+  once, in place of the queued write. If that throws, the queued write still runs, as a retry. A
+  local change that runs a pending apply when its write runs merges the same way.
 - Echoes of `setState` write nothing, since the adapter still notifies synchronously.
 - `disconnect()` writes a waiting local change, merged with a pending apply, before it removes
   the subscriptions, since on the next `connect()` the backend would win for every key it holds.
@@ -370,8 +370,10 @@ createSyncEngine({
 });
 ```
 
-The next change is synced as usual. `connect()` still throws, since a failed connect leaves the
-engine disconnected, and errors from `filter`, `schedule` and `onError` itself propagate.
+The next change is synced as usual, after a
+[remote change that failed](#a-remote-change-that-fails). `connect()` still throws, since a failed
+connect leaves the engine disconnected, and errors from `filter`, `schedule` and `onError` itself
+propagate.
 
 A `read()` or `getState()` that returns something other than an object breaks its contract. The
 engine throws a `TypeError` naming the method and what it returned, such as
@@ -387,6 +389,21 @@ development instead.
 
 However an error is reported, the engine sends an [`"error"`](#when-error-is-sent) sync event,
 and [`getStatus()`](#sync-status) keeps it until the engine recovers.
+
+#### A remote change that fails
+
+When reading or applying a remote change throws, the store lacks a change the backend holds. The
+next local or remote change, even a local change to a local key only, reads the backend again and
+applies what it finds first, by the merge rules of
+[Coalescing remote changes](#coalescing-remote-changes), so what the store changed since is kept
+and nothing is reverted for the peers. What a `setState` that threw changed in the store all the
+same, as when a store subscriber throws, does not count as a local change.
+
+While the retry fails too, the engine writes nothing: local changes stay in the store, each
+reports the error again, and the failure stands. A store that rejects a peer's state thus sends
+nothing until the merged state is one it takes, such as after a local change to the value it
+rejects. `disconnect()` retries only for a batched write still waiting; the next `connect()`
+reconciles anew.
 
 ## SetupOptions
 
@@ -552,6 +569,9 @@ event, and a component mounted later can still read it.
 | A pending apply fails in `disconnect()`                                          | Connected, then disconnected  | The next `connect()` that connects                                  |
 | [`WriteLoopError`](#reporting-errors), in every build, with or without `onError` | Connected                     | An apply that stops no path, a written local change, or a reconnect |
 | `filter` or `schedule` throws                                                    | Connected, without a `source` | The next `"local"` or `"remote"` event                              |
+
+A `"local"` or `"remote"` event keeps the failure of a remote change that arrived during the same
+work and [did not reach the store](#a-remote-change-that-fails).
 
 `disconnect()` keeps a failure, to say why the engine stopped. `onError`
 hears of a write loop once per set of top-level keys, but the status shows it each time it comes back.
@@ -755,8 +775,8 @@ same, `connect()` throws a `TypeError` and leaves the room alone.
 If the store removes the slice while connected, the engine writes nothing, so the room keeps its
 state. The `TypeError` goes to `onError`, or without it to whoever changed the store, and each
 remote change that arrives meanwhile fails the same way and is not applied to the store. When the
-slice returns, it is written as a local change, so it overwrites the room, including the remote
-changes made meanwhile.
+slice returns, it is a local change to what the room held when the slice was removed, and is
+[merged with the remote changes](#a-remote-change-that-fails) made meanwhile.
 
 To treat an absent slice as empty, say so in `get`:
 
@@ -863,7 +883,7 @@ against it with `applyChanges` and `json: true` instead of reading its document,
 with [`createCrdtBackend`](#createcrdtbackend) does; unchanged subtrees of `next` are then the
 same objects and compare by identity. Like `next`, it may
 hold `undefined` and functions, which `json: true` treats as absent. The engine passes nothing
-after a backend read or write threw, and for a write back after `setState` during which the
+after a backend write threw, and for a write back after `setState` during which the
 revision moved, or when it cannot tell. A backend may ignore `previous`.
 
 A document can change before `subscribe` reports it: another listener may hear of a remote

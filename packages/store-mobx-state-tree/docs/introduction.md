@@ -191,8 +191,15 @@ const engine = syncStateTree(store, {
 Each error holds the rejected `value`, and the path to it as `context`; its type is exported as
 `SnapshotValidationError`. The check validates the whole state on every remote change.
 
-Rejecting a state does not keep the peer's changes. The state stays in the room while the node
-keeps its own, and the next local change writes the node's state over the room, for every peer:
-what the peer changed is lost, its valid changes included. Peers on different versions of the model
-need a migration strategy, such as a `types.snapshotProcessor` that reads the older shape, or a
-version key the app checks before it connects.
+A rejected state stays in the room while the node keeps its own. What the next local change does
+depends on whether the rejection threw:
+
+- **Not thrown**, as with `"skip"`: it writes the node's state over the room, for every peer, so
+  what the peer changed is lost, its valid changes included.
+- **Thrown**: it is merged with the rejected state and checked again, as
+  [any remote change that fails](../../core/docs/sync-engine.md#a-remote-change-that-fails), so
+  nothing this peer changes reaches the room until the merged state fits the model.
+
+Peers on different versions of the model need a migration strategy, such as a
+`types.snapshotProcessor` that reads the older shape, or a version key the app checks before it
+connects.

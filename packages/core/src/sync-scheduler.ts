@@ -29,9 +29,15 @@ export const createSyncScheduler = ({
   const runPendingApply = (): void => {
     if (!applyPending) return;
     applyPending = false;
-    const mergeLocal = queuedWrite !== null;
+    const waiting = queuedWrite;
     queuedWrite = null;
-    apply(mergeLocal);
+    try {
+      apply(waiting !== null);
+    } catch (error) {
+      // The queued write still runs, as the retry.
+      queuedWrite ??= waiting;
+      throw error;
+    }
   };
 
   const runWrite = (): void => {

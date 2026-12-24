@@ -14,6 +14,7 @@ MST's validation errors and the state, and leaves the node as it is; what it thr
 type as `MobxStateTreeAdapterOptions`.
 
 Without the option nothing changes: in development `applySnapshot` throws, and with type checking
-disabled, as in production, it applies the state unchecked. A state the node rejects, with or
-without the option, stays in the room, and the next local change writes the node's state over it,
-losing the peer's changes; peers on different versions of the model need a migration strategy.
+disabled, as in production, it applies the state unchecked. A state the node rejects stays in the
+room. The next local change writes the node's state over a skipped one, losing the peer's changes,
+and is not written while a merge with one that threw is still rejected; peers on different versions
+of the model need a migration strategy.

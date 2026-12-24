@@ -1520,20 +1520,17 @@ describe("createSyncEngine", () => {
     it("passes what it read when the store rejects a remote change", () => {
       const { backend, previous } = checkedBackend();
       const store = createTestStore(threeTodos());
-      const adapter = {
-        ...store.adapter,
-        setState: () => {
-          throw new Error("invalid snapshot");
-        },
-      };
-      createSyncEngine({ backend, adapter }).connect();
+      createSyncEngine({ backend, adapter: store.adapter }).connect();
+      vi.spyOn(store.adapter, "setState").mockImplementationOnce(() => {
+        throw new Error("invalid snapshot");
+      });
       const remote = addTodo(threeTodos(), todo("4"));
       expect(() => backend.receive(remote)).toThrow("invalid snapshot");
 
       store.update((s) => toggleTodo(s, "1"));
 
       expect(previous.at(-1)).toEqual(remote);
-      expect(backend.read()).toEqual(toggleTodo(threeTodos(), "1"));
+      expect(backend.read()).toEqual(toggleTodo(remote, "1"));
     });
 
     it("passes nothing to the write-back when the backend changed during setState", () => {
@@ -1618,21 +1615,20 @@ describe("createSyncEngine", () => {
       );
     });
 
-    it("passes nothing after a read that threw", () => {
+    it("passes what the retry read after a read that threw", () => {
       const { backend, previous } = checkedBackend();
       const store = createTestStore(threeTodos());
       createSyncEngine({ backend, adapter: store.adapter }).connect();
       vi.spyOn(backend, "read").mockImplementationOnce(() => {
         throw new Error("boom");
       });
-      expect(() => backend.receive(addTodo(threeTodos(), todo("4")))).toThrow(
-        "boom",
-      );
+      const remote = addTodo(threeTodos(), todo("4"));
+      expect(() => backend.receive(remote)).toThrow("boom");
 
       store.update((s) => toggleTodo(s, "1"));
 
-      expect(previous.at(-1)).toBeUndefined();
-      expect(backend.read()).toEqual(toggleTodo(threeTodos(), "1"));
+      expect(previous.at(-1)).toEqual(remote);
+      expect(backend.read()).toEqual(toggleTodo(remote, "1"));
     });
   });
 
@@ -2960,7 +2956,7 @@ describe("createSyncEngine", () => {
       );
     });
 
-    it("writes the next local change after reporting a setState that threw", () => {
+    it("merges the next local change with the one a reported setState threw on", () => {
       const backend = createMemoryBackend();
       const store = createTestStore(threeTodos());
       const onError = vi.fn();
@@ -2968,12 +2964,14 @@ describe("createSyncEngine", () => {
       vi.spyOn(store.adapter, "setState").mockImplementationOnce(() => {
         throw new Error("invalid snapshot");
       });
-      backend.receive(addTodo(threeTodos(), todo("4")));
+      const remote = addTodo(threeTodos(), todo("4"));
+      backend.receive(remote);
 
       store.update((s) => toggleTodo(s, "1"));
 
       expect(onError).toHaveBeenCalledTimes(1);
-      expect(backend.read()).toEqual(toggleTodo(threeTodos(), "1"));
+      expect(backend.read()).toEqual(toggleTodo(remote, "1"));
+      expect(store.getState()).toEqual(toggleTodo(remote, "1"));
     });
 
     it("reports a write back that throws after a remote change", () => {
