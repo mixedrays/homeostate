@@ -293,6 +293,34 @@ describe.each([
     expect(write).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a connect()", 0],
+    ["a connect() that threw and one that did not", 1],
+  ])("is not retried by the first local change after %s", (_name, failures) => {
+    const { backend, store, engine } = setup();
+    failNext(backend, store, new Error("change"));
+    failNext(backend, store, new Error("disconnect"));
+    for (let i = 0; i < failures; i++)
+      failNext(backend, store, new Error("connect"));
+    backend.receive({ title: "new", tags: ["a"] });
+    engine.disconnect();
+    expect(engine.getStatus().failure).not.toBeNull();
+
+    for (let i = 0; i < failures; i++)
+      expect(() => engine.connect()).toThrow("connect");
+    engine.connect();
+    expect(store.getState().title).toBe("new");
+    const events: SyncEvent[] = [];
+    engine.subscribe((event) => events.push(event));
+    const read = vi.spyOn(backend, "read").mockClear();
+    store.update((s) => ({ ...s, tags: ["a", "local"] }));
+
+    expect(read).not.toHaveBeenCalled();
+    expect(events).toEqual(["local"]);
+    expect(engine.getStatus()).toEqual({ connected: true, failure: null });
+    expect(backend.read()).toEqual({ title: "new", tags: ["a", "local"] });
+  });
+
   it("keeps its failure when it arrived during a local write that completes", () => {
     const { backend, store, engine } = setup();
     const error = new Error("once");
@@ -520,19 +548,28 @@ describe("after a failed write", () => {
 });
 
 describe("a store that keeps rejecting a remote change", () => {
-  /** Connects a store that throws while given a `title` that is not a string. */
+  /**
+   * Connects a store that throws while given a `title` that is not a string, or `tags` that are
+   * not a list. `message` builds the error's message.
+   */
   const rejecting = ({
     batchWrites = false,
+    schedule,
     onError = () => {},
+    message = (key) => `invalid ${key}`,
   }: {
     batchWrites?: boolean;
+    schedule?: SyncEngineConfig<Doc>["schedule"];
     onError?: (error: unknown, store: TestStore<Doc>) => void;
+    message?: (key: string, next: Doc) => string;
   } = {}) => {
     const backend = createMemoryBackend();
     const store = createTestStore(initial());
     const { setState } = store.adapter;
     store.adapter.setState = (next) => {
-      if (typeof next.title !== "string") throw new Error("invalid title");
+      if (typeof next.title !== "string")
+        throw new Error(message("title", next));
+      if (!Array.isArray(next.tags)) throw new Error(message("tags", next));
       setState(next);
     };
     store.adapter.batchWrites = batchWrites;
@@ -544,6 +581,7 @@ describe("a store that keeps rejecting a remote change", () => {
       backend,
       adapter: store.adapter,
       omit: ["draft"],
+      schedule,
       onError: reported,
     });
     engine.connect();
@@ -610,6 +648,38 @@ describe("a store that keeps rejecting a remote change", () => {
         expect(errors).toBe(1);
       },
     );
+
+    it.each(recorders)(
+      "is reported at most twice when its message changes with what onError records in %s",
+      async (_key, onError) => {
+        const { backend, reported } = rejecting({
+          batchWrites,
+          onError,
+          message: (key, next) => `invalid ${key} in ${JSON.stringify(next)}`,
+        });
+
+        backend.receive({ title: 5, tags: ["a"] });
+        await new Promise((resolve) => setTimeout(resolve));
+
+        expect(reported).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it("is reported with what else the store rejects once onError repaired it", async () => {
+      const { backend, reported } = rejecting({
+        batchWrites,
+        onError: (_error, store) =>
+          store.update((s) => ({ ...s, title: "repaired" })),
+      });
+
+      backend.receive({ title: 5, tags: 5 });
+      await new Promise((resolve) => setTimeout(resolve));
+
+      expect(reported.mock.calls.map(([error]) => String(error))).toEqual([
+        "Error: invalid title",
+        "Error: invalid tags",
+      ]);
+    });
   });
 
   it("is reported again for a change to a synced key only", () => {
@@ -627,6 +697,53 @@ describe("a store that keeps rejecting a remote change", () => {
     expect(backend.read()).toEqual({ title: 5, tags: ["a"] });
   });
 
+  it("is reported again when a local key changes after another arrived", () => {
+    const flushes: (() => void)[] = [];
+    const { backend, store, reported } = rejecting({
+      schedule: (flush) => flushes.push(flush),
+    });
+    backend.receive({ title: 5, tags: ["a"] });
+    flushes[0]();
+    expect(reported).toHaveBeenCalledTimes(1);
+
+    backend.receive({ title: 6, tags: ["a"] });
+    store.update((s) => ({ ...s, draft: "x" }));
+
+    expect(reported).toHaveBeenCalledTimes(2);
+  });
+
+  it("is reported when it fails in another way, once until a synced key changes", () => {
+    const { backend, store, engine, onError } = setup();
+    const errors = Array.from({ length: 7 }, (_, i) => new Error(`${i}`));
+    for (const error of errors) failRead(backend, store, error);
+    const changeLocal = () =>
+      store.update((s) => ({ ...s, draft: `${s.draft}x` }));
+    const changeSynced = () =>
+      store.update((s) => ({ ...s, tags: [...s.tags, "local"] }));
+
+    backend.receive({ title: "new", tags: ["a"] });
+    changeLocal();
+    expect(onError.mock.calls.map(([error]) => error)).toEqual(
+      errors.slice(0, 2),
+    );
+    expect(engine.getStatus().failure?.error).toBe(errors[1]);
+    onError.mockClear();
+
+    changeSynced();
+    changeLocal();
+    expect(onError.mock.calls.map(([error]) => error)).toEqual(
+      errors.slice(2, 4),
+    );
+    onError.mockClear();
+
+    changeLocal();
+    expect(onError).not.toHaveBeenCalled();
+
+    changeSynced();
+    changeLocal();
+    expect(onError.mock.calls.map(([error]) => error)).toEqual(errors.slice(5));
+  });
+
   it("is reported once more when the retry of a failed read fails", () => {
     const { backend, store, reported } = rejecting({
       onError: (_error, store) => {
@@ -634,13 +751,13 @@ describe("a store that keeps rejecting a remote change", () => {
         store.update((s) => ({ ...s, tags: [...s.tags, "two"] }));
       },
     });
-    failRead(backend, store, new Error("read"));
+    failRead(backend, store, new Error("invalid title"));
 
     backend.receive({ title: 5, tags: ["a"] });
 
-    expect(reported.mock.calls.map(([error]) => String(error))).toEqual([
-      "Error: read",
-      "Error: invalid title",
+    expect(reported.mock.calls.map((args: unknown[]) => args[1])).toEqual([
+      "backend",
+      "store",
     ]);
   });
 

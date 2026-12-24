@@ -10,10 +10,10 @@ engine now reads and applies the remote change again before the next local or re
 is merged with what peers wrote meanwhile instead of overwriting the room.
 
 While the retry fails too, the engine writes nothing and `getStatus().failure` stands, so a store
-that keeps rejecting the room's state sends no changes until it takes the merged state. The error is
-reported again when a synced key changes. With an adapter that sets `batchWrites` and without
-`onError`, it is then thrown from the microtask, as an uncaught error, where the write succeeded
-before. Pass `onError` with such an adapter.
+that keeps rejecting the room's state sends no changes until it takes the merged state. The same
+error is reported again only once a synced key changes. With an adapter that sets `batchWrites` and
+without `onError`, it is then thrown from the microtask, as an uncaught error, where the write
+succeeded before. Pass `onError` with such an adapter.
 
 A local change merged with a remote one is now also written when the merge adds only keys the store
 cannot hold. Before, a store that kept its state object then, such as a MobX-State-Tree node, was

@@ -91,6 +91,10 @@ const keptObjects = (
   return kept;
 };
 
+/** What tells two errors apart, as the store and the backend may throw anything. */
+const messageOf = (error: unknown): unknown =>
+  error instanceof Error ? error.message : error;
+
 /** Whether `state` holds a function at `key`, such as an action, which stays local. */
 const holdsFunction = (state: object, key: string): boolean =>
   hasOwn(state, key) && typeof (state as Plain)[key] === "function";
@@ -189,6 +193,10 @@ export function createSyncEngine<S extends JsonObjectInput>(
   let reporting = false;
   /** The store's synced state as the last report left it, or `undefined` if it could not be read. */
   let reportedState: Plain | undefined;
+  /** Whether the error on its way out is a second one for the same state; see `alreadyReported`. */
+  let otherError = false;
+  /** Whether the last report told of such an error. */
+  let reportedOther = false;
 
   const call = <T>(source: SyncErrorSource, run: () => T): T => {
     try {
@@ -211,6 +219,8 @@ export function createSyncEngine<S extends JsonObjectInput>(
     } catch (error) {
       const source = thrownBy;
       thrownBy = undefined;
+      reportedOther = otherError;
+      otherError = false;
       const nested = reporting;
       reporting = true;
       try {
@@ -267,13 +277,21 @@ export function createSyncEngine<S extends JsonObjectInput>(
   };
 
   /**
-   * Whether the failure that stands covers the error an apply before a local write just threw: one
-   * from the same source, with no synced key changed since it was reported. Reporting it again would
-   * never end when each report changes the store, as an `onError` does that records errors there.
+   * Whether to keep quiet about the `error` a retry before a local write threw: no synced key
+   * changed since the last report, which told of the same error or already of a second one.
+   * Reporting each would never end when a report changes the store, as an `onError` does that records
+   * errors there, not even each new message, since it may quote the store's state.
    */
-  const alreadyReported = (): boolean =>
-    status.get().failure?.source === thrownBy &&
-    (reporting || jsonEqual(storedState(), reportedState));
+  const alreadyReported = (error: unknown): boolean => {
+    const { failure } = status.get();
+    if (failure === null) return false;
+    if (!reporting && !jsonEqual(storedState(), reportedState)) return false;
+    otherError =
+      !reportedOther &&
+      (failure.source !== thrownBy ||
+        messageOf(failure.error) !== messageOf(error));
+    return !otherError;
+  };
 
   /**
    * Builds the next store state from `current`, whose synced part `synced` becomes `target`.
@@ -513,7 +531,8 @@ export function createSyncEngine<S extends JsonObjectInput>(
         const unseen = state.readBeforeWrite(pending);
         if (unseen !== undefined) return applyChange(unseen);
       } catch (error) {
-        if (alreadyReported()) return;
+        // A pending change is a new one, not the one the last report told of.
+        if (!pending && alreadyReported(error)) return;
         throw error;
       }
       loops.restart();

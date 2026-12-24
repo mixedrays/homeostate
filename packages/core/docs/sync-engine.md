@@ -405,11 +405,11 @@ one it takes, such as after a local change to the value it rejects. Neither does
 normalises the change while a store subscriber throws on every apply, since the engine cannot tell
 that from a change taken in part.
 
-A retry made by a local change or `disconnect()` reports its error only if a synced key changed
-since the last report, or if that one came from the other `source`. So `onError` and
-[sync event](#sync-events) listeners may record the error in the store without causing another.
-Record it in a local key when doing so later, such as after an `await`: a change to a synced key
-then counts as the user's.
+A retry made by a local change or `disconnect()` reports the same error again only once a synced key
+has changed, and until then at most one other error. So `onError` and [sync event](#sync-events)
+listeners may record the error in the store without causing reports without end. Record it in a
+local key when doing so later, such as after an `await`: a change to a synced key then counts as
+the user's.
 
 `disconnect()` retries once more, which also sends the local changes that waited. If that fails,
 they are lost for each key the backend holds, since the next `connect()` takes its value.
@@ -509,7 +509,7 @@ const unsubscribe = engine.subscribe((event) => {
 | `"remote"`     | after `setState` and the write of the keys the store changed meanwhile         | apply, so once per flush with `schedule`, even when the store is unchanged. A local change that first runs a pending apply sends `"remote"`, not `"local"`.                                               |
 | `"connect"`    | after reconciliation and both subscriptions; `getStatus().connected` is `true` | `connect()` that connects. It covers seeding and the values adopted from the backend, which send no `"local"` or `"remote"` of their own.                                                                 |
 | `"disconnect"` | after both subscriptions are removed; `getStatus().connected` is `false`       | `disconnect()` that disconnects. A pending apply, retry or batched write it runs sends its `"remote"` or `"local"` first; if that throws, `"disconnect"` is still sent, since the engine is disconnected. |
-| `"error"`      | once a failure is recorded; `getStatus().failure` holds it                     | failure, but not per [retry](#a-remote-change-that-fails) that fails the same way; see [When `"error"` is sent](#when-error-is-sent).                                                                     |
+| `"error"`      | once a failure is recorded; `getStatus().failure` holds it                     | failure reported; a [retry](#a-remote-change-that-fails) that fails the same way reports none; see [When `"error"` is sent](#when-error-is-sent).                                                         |
 
 Events are sent synchronously, once the work is done. Work that throws sends only `"error"`,
 whether the error goes to `onError` or to the caller, and a `connect()` or `disconnect()` that
