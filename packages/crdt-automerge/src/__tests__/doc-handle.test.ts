@@ -13,7 +13,7 @@ import {
   describeCrdtBackend,
 } from "@homeostate/core/conformance";
 import { createAutomergeBackend } from "../index.js";
-import { needProtoKey } from "./proto-key.js";
+import { needProtoKey } from "./installed.js";
 
 const NAME = "shared";
 

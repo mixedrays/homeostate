@@ -17,7 +17,7 @@ import {
   type AutomergeDocSource,
   type AutomergeHandle,
 } from "../index.js";
-import { needProtoKey } from "./proto-key.js";
+import { automergeBefore, needProtoKey } from "./installed.js";
 
 const NAME = "shared";
 
@@ -814,12 +814,7 @@ describe("a delete and a concurrent update with an insert after it, merged at on
   /** What the document holds, read afresh from its saved bytes rather than from its view. */
   const saved = (doc: A.Doc<Root>): unknown => A.load<Root>(A.save(doc))[NAME];
 
-  const viewIsRight = ((): boolean => {
-    const { fork, update } = concurrentEdits();
-    const merged = A.loadIncremental(fork(4), update);
-    return JSON.stringify(merged[NAME]) === '{"list":[1,5,6]}';
-  })();
-  const test = viewIsRight ? it : it.fails;
+  const test = automergeBefore("3.6.0") ? it.fails : it;
 
   test("reads the list the document holds", () => {
     const { handle, backend, store, engine } = thirdPeer();

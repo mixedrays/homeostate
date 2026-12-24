@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
   atom,
@@ -24,14 +25,13 @@ const errorsFrom = (mount: () => void): unknown[] => {
   return [];
 };
 
+const jotai = createRequire(import.meta.url)("jotai/package.json") as {
+  version: string;
+};
+
 /** Whether the installed Jotai hands a new atom its store, as `atomWithSync` needs. */
-const givesStore = ((): boolean => {
-  const onInit = vi.fn();
-  const probe = atom(0);
-  Object.assign(probe, { INTERNAL_onInit: onInit, unstable_onInit: onInit });
-  createStore().get(probe);
-  return onInit.mock.calls.length > 0;
-})();
+const givesStore =
+  jotai.version.localeCompare("2.11.1", undefined, { numeric: true }) >= 0;
 
 it.skipIf(givesStore)(
   "throws on mount when Jotai does not give it the store",
@@ -540,6 +540,9 @@ describe.skipIf(!givesStore)("atomWithSync", () => {
         todos: string[];
         filter: string;
       }>();
+      expectTypeOf(
+        createStore().set(syncedAtom, { todos: [], filter: "all" }),
+      ).toEqualTypeOf<unknown>();
     });
 
     it("types a record of utility atoms, and rejects atoms it cannot write", () => {
