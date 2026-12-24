@@ -31,6 +31,22 @@ const failSetState: FailNext = (_backend, store, error) => {
   });
 };
 
+/** Makes a peer's answer to the next write arrive while its notifications run, and fail. */
+const failDuringWrite = (
+  failNext: FailNext,
+  backend: MemoryBackend,
+  store: TestStore<Doc>,
+  error = new Error("once"),
+) => {
+  const { write } = backend;
+  backend.write = (next) => {
+    backend.write = write;
+    write(next);
+    failNext(backend, store, error);
+    backend.receive({ ...next, title: "new" });
+  };
+};
+
 /**
  * Connects a store that keeps `draft` local to a memory backend holding the rest. `onError` is a
  * spy unless `config` holds one, `undefined` included.
@@ -324,14 +340,7 @@ describe.each([
   it("keeps its failure when it arrived during a local write that completes", () => {
     const { backend, store, engine } = setup();
     const error = new Error("once");
-    const { write } = backend;
-    backend.write = (next) => {
-      backend.write = write;
-      write(next);
-      failNext(backend, store, error);
-      // Another peer's answer, relayed while the write's notifications run.
-      backend.receive({ title: "new", tags: ["a", "local"] });
-    };
+    failDuringWrite(failNext, backend, store, error);
 
     store.update((s) => ({ ...s, tags: ["a", "local"] }));
 
@@ -347,13 +356,7 @@ describe.each([
 
   it("is merged with the next local change when its error made the local write throw", () => {
     const { backend, store } = setup({ onError: undefined });
-    const { write } = backend;
-    backend.write = (next) => {
-      backend.write = write;
-      write(next);
-      failNext(backend, store, new Error("once"));
-      backend.receive({ ...next, title: "new" });
-    };
+    failDuringWrite(failNext, backend, store);
     expect(() => store.update((s) => ({ ...s, tags: ["a", "local"] }))).toThrow(
       "once",
     );
@@ -367,13 +370,7 @@ describe.each([
 
   it("lets the store remove a key it added by a local write the change arrived during", () => {
     const { backend, store } = setup();
-    const { write } = backend;
-    backend.write = (next) => {
-      backend.write = write;
-      write(next);
-      failNext(backend, store, new Error("once"));
-      backend.receive({ ...next, title: "new" });
-    };
+    failDuringWrite(failNext, backend, store);
     store.update((s) => ({ ...s, own: 1 }));
 
     store.update(({ title, tags, draft }) => ({ title, tags, draft }));

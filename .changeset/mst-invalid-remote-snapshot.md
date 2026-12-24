@@ -15,6 +15,6 @@ type as `MobxStateTreeAdapterOptions`.
 
 Without the option nothing changes: in development `applySnapshot` throws, and with type checking
 disabled, as in production, it applies the state unchecked. A state the node rejects stays in the
-room. The next local change writes the node's state over a skipped one, losing the peer's changes,
-and is not written while a merge with one that threw is still rejected; peers on different versions
-of the model need a migration strategy.
+room. After a skipped one, the next local change writes the node's state over it, losing the peer's
+changes. After one that threw, local changes stay unsent until the merged state fits the model.
+Peers on different versions of the model need a migration strategy.

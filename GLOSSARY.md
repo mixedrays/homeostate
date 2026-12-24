@@ -156,7 +156,7 @@ A sync failure records an error; it does not replace `onError` or stop the error
 _Avoid_: Sync error, last error
 
 **Pending apply**:
-Remote changes the CRDT backend holds and the sync engine has not applied to the store yet: those its `schedule` option defers to the next flush, which applies them all with one read of the backend, and those another listener of the document hears of before the engine. A local change made meanwhile runs the apply first, which merges that change with the remote changes against what the backend held before them, and writes the result. The next local or remote change, or `disconnect()`, retries a remote change whose read or apply threw in the same way.
+Remote changes the CRDT backend holds and the sync engine has not applied to the store yet: those its `schedule` option defers to the next flush, which applies them all with one read of the backend, and those another listener of the document hears of before the engine. A local change made meanwhile runs the apply first, which merges that change with the remote changes against what the backend held before them, and writes the result. A remote change whose read or apply threw is retried the same way.
 _Avoid_: Queued update, batch
 
 **Batched write**:

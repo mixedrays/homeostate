@@ -24,8 +24,8 @@ const CONNECTED: SyncStatus = Object.freeze({
 export const createStatusTracker = () => {
   let connected = false;
   let failure: SyncFailure | null = null;
-  /** Whether `failure` stands through the next event; see `keepFailure`. */
-  let keeping = false;
+  /** Whether `failure` stands through the next event. */
+  let failureStands = false;
   /**
    * A failure that the work in progress recorded and then carried on, such as a stopped write
    * loop. `emit` sends `'error'` for it after the work's own event.
@@ -56,8 +56,8 @@ export const createStatusTracker = () => {
     // What the event reports has completed, so the store and the backend agree again, unless the
     // engine still knows of a difference or the event is the failure itself. A disconnected engine
     // keeps its failure, to say why it stopped.
-    if (event !== "error" && connected && !keeping) failure = null;
-    keeping = false;
+    if (event !== "error" && connected && !failureStands) failure = null;
+    failureStands = false;
     const recorded = untold;
     untold = null;
     for (const listener of [...listeners]) {
@@ -104,7 +104,7 @@ export const createStatusTracker = () => {
      * different: an apply that stopped a write loop, or work during which a remote change failed.
      */
     keepFailure: (): void => {
-      keeping = true;
+      failureStands = true;
     },
 
     subscribe: (listener: (event: SyncEvent) => void): Unsubscribe => {

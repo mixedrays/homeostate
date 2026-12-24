@@ -230,10 +230,9 @@ reports it to `onError` with the source `"store"` and keeps it as the status's f
 `onError`, it is thrown to whatever delivered the remote change. Either way the store keeps its
 state, the room keeps the remote one, and nothing is written back.
 
-Later local changes to any key stay unsent too, until the store takes the merged state; see
-[A remote change that fails](../../core/docs/sync-engine.md#a-remote-change-that-fails). Once it can,
-as after a hot reload of the fixed reducer, the next change sends them. Reloading the page loses
-them, since `connect()` takes the room's value for every key it holds.
+Later local changes to any key stay unsent too, until the store takes the merged state, as after a
+hot reload of the fixed reducer. Reloading the page loses those to keys the room holds. See
+[A remote change that fails](../../core/docs/sync-engine.md#a-remote-change-that-fails).
 
 The usual causes:
 

@@ -370,7 +370,7 @@ createSyncEngine({
 });
 ```
 
-The next change is synced as usual, after a
+The next change is synced as usual, after a retry of any
 [remote change that failed](#a-remote-change-that-fails). `connect()` still throws, since a failed
 connect leaves the engine disconnected, and errors from `filter`, `schedule` and `onError` itself
 propagate.
