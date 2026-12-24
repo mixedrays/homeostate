@@ -25,12 +25,12 @@ export const createMemoryPersistenceAdapter = (): MemoryPersistenceAdapter => {
     },
 
     append: async (key, update) => {
-      logs.set(key, [...log(key), [next++, update.slice()]]);
+      logs.set(key, [...log(key), [next++, new Uint8Array(update)]]);
     },
 
     compact: async (key, snapshot, version) => {
       const kept = log(key).filter(([entry]) => entry > version);
-      logs.set(key, [...kept, [next++, snapshot.slice()]]);
+      logs.set(key, [...kept, [next++, new Uint8Array(snapshot)]]);
     },
 
     clear: async (key) => {

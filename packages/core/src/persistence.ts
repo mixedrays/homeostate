@@ -148,7 +148,7 @@ export function createPersistence(
   const unsubscribe = doc.subscribe((update) => {
     if (stopped) return;
     // Copy now: the producer may reuse its buffer once this callback returns.
-    const owned = update.slice();
+    const owned = new Uint8Array(update);
     void enqueue(async () => {
       // Not `.catch`: an adapter may throw before it returns its promise.
       try {
