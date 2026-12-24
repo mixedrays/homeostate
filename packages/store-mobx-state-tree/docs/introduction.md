@@ -168,23 +168,25 @@ A peer on another version of the app can send a state the node's type rejects, s
 renamed field, a new `types.enumeration` member or a stricter type. By default `applySnapshot`
 decides what happens to it, and that differs by build. In development it throws MST's type check
 error, which goes to `onError` or, without it, to the provider. With type checking disabled, as in
-production, it depends on where the invalid value is:
+production, the result depends on the type:
 
-- An item of a list or map, or a field of a model, is applied unchecked, so it can hold a value of
-  the wrong type, such as a number in a `types.identifier`. The two cases below are exceptions.
-- A property with a default, such as `done: false`, can go back to it, and a list or map sent as
-  `null` can be emptied. So can a whole `types.optional` around a `types.snapshotProcessor`, a
-  `types.refinement` or a model whose identifier changes: don't wrap a processor that migrates an
-  older shape in `types.optional`. MST does this when it updates a node in place, not when it
-  creates one, as for a new list item. The engine writes the default to the room, for every peer.
-- A `types.maybe`, `types.maybeNull` or `types.union` without a default throws, as in development,
-  unless the union has a `dispatcher`.
+- Most values are applied unchecked, so a field can hold a value of the wrong type, such as a number
+  in a `types.identifier`.
+- A property with a default, such as `done: false` or a `types.optional`, can go back to it, and a
+  list or map property sent as `null` can be emptied. The engine writes the default to the room, for
+  every peer. Don't wrap a `types.snapshotProcessor` that migrates an older shape in
+  `types.optional`: one invalid value inside can reset all of it.
+- A value that fits no member of a `types.maybe`, `types.enumeration` or other union can throw, as
+  can `null` for a model or for a list or map inside another one, and an item without its
+  identifier.
 
 A throw, in either build, can leave part of the state applied to the node.
 
-If peers can run different versions of the app, pass `onInvalidSnapshot`: the adapter then checks
-each remote state against the node's type before it is applied, in every build, whatever MST's type
-checking is set to. An invalid state is never applied, not even its valid parts:
+To keep invalid values out of the node, or to be told about them, pass `onInvalidSnapshot`. It suits
+an app that can react, for example by asking the user to reload. It does not save the peer's
+changes: see the end of this section. The adapter then checks each remote state against the node's
+type before it is applied, in every build, whatever MST's type checking is set to. A state that
+fails the check is never applied, not even its valid parts:
 
 | `onInvalidSnapshot` | With an invalid remote state                                                                                                                                                          |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -201,9 +203,11 @@ const engine = syncStateTree(store, {
 
 Each error holds the rejected `value`, and the path to it as `context`; its type is exported as
 `SnapshotValidationError`. The check validates the whole state on every remote change.
+`applySnapshot` can still throw for a state that passes it, such as a map entry whose key is not its
+identifier.
 
-Rejecting a state does not keep the peer's changes. The state stays in the room while the node
-keeps its own, and the next local change writes the node's state over the room, for every peer:
-what the peer changed is lost, its valid changes included. Peers on different versions of the model
-need a migration strategy, such as a `types.snapshotProcessor` that reads the older shape, or a
-version key the app checks before it connects.
+Rejecting a state does not keep the peer's changes. While the room holds an invalid value, every
+later remote change is rejected too. The next local change then writes the node's state over the
+room, for every peer, so all of those changes are lost, the valid ones included. Peers on different
+versions of the model need a migration strategy, such as a `types.snapshotProcessor` that reads the
+older shape, or a version key the app checks before it connects.

@@ -37,7 +37,7 @@ export interface MobxStateTreeAdapterOptions {
    * What to do with a remote state that does not fit the node's type, such as one a peer on
    * another version of the model sends. With it, the adapter checks every remote state against
    * the node's type before `applySnapshot`, in every build, whatever MST's type checking is set
-   * to, and never applies an invalid state, not even its valid parts:
+   * to. A state that fails the check is never applied, not even its valid parts:
    * - `'throw'`: throws MST's type check error, as MST's `typecheck` does. The engine hands it to
    *   `onError` with the source `'store'`; without `onError` it reaches the provider that
    *   delivered the change, and `connect()` throws it
@@ -46,16 +46,16 @@ export interface MobxStateTreeAdapterOptions {
    *   is. What it throws goes where `'throw'`'s error goes
    *
    * Without it, `applySnapshot` decides. In development it throws a type check error. With type
-   * checking disabled, as in production:
-   * - a list or map item, or a model field, is applied unchecked, except as below
-   * - a property with a default, or a whole `types.optional` around a `types.snapshotProcessor`,
-   *   can go back to its default, which the engine writes to the backend, for every peer
-   * - a `types.maybe` or another union without a default or a `dispatcher` throws
+   * checking disabled, as in production (details in the package's docs):
+   * - most values, such as a wrong type in a list item, are applied unchecked
+   * - a property with a default or an optional `snapshotProcessor` can reset, for every peer
+   * - a value outside a union, `null` for a model or an item without its identifier can throw
    *
-   * A rejected state stays in the backend, and the node keeps its own state, so the next local
-   * change writes the node's state over it, for every peer: whatever the peer changed is lost,
-   * its valid changes included. Peers on different versions of the model need a migration
-   * strategy, such as `types.snapshotProcessor` or a version key, to avoid this.
+   * A rejected state stays in the backend, and the node keeps its own state. While the backend
+   * holds an invalid value, every later remote state is rejected too, and the next local change
+   * writes the node's state over it, for every peer: all of those changes are lost, the valid ones
+   * included. Peers on different versions of the model need a migration strategy, such as
+   * `types.snapshotProcessor` or a version key, to avoid this.
    */
   onInvalidSnapshot?:
     | "throw"
