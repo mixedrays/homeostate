@@ -370,7 +370,7 @@ createSyncEngine({
 });
 ```
 
-The next change is synced as usual, after a
+The next change is synced as usual, after a retry of any
 [remote change that failed](#a-remote-change-that-fails). `connect()` still throws, since a failed
 connect leaves the engine disconnected, and errors from `filter`, `schedule` and `onError` itself
 propagate.
@@ -409,10 +409,13 @@ A retry made by a local change or `disconnect()` reports the same error again on
 has changed, and until then at most one other error. So `onError` and [sync event](#sync-events)
 listeners may record the error in the store without causing reports without end. Record it in a
 local key when doing so later, such as after an `await`: a change to a synced key then counts as
-the user's.
+the user's. With `batchWrites`, do not record it at all in a store that changes a synced key each
+time it rejects a change: every retry then reports the error again.
 
 `disconnect()` retries once more, which also sends the local changes that waited. If that fails,
-they are lost for each key the backend holds, since the next `connect()` takes its value.
+they are lost for each key the backend holds, since the next `connect()` takes its value. Without
+`onError`, `disconnect()` throws the error this retry reports, as it does for a waiting
+[batched write](#batched-writes), and the engine is disconnected all the same.
 
 ## SetupOptions
 

@@ -191,12 +191,14 @@ export function createSyncEngine<S extends JsonObjectInput>(
   let warnedSurrogates = false;
   /** Set while an error is reported, during which `onError` may change the store. */
   let reporting = false;
-  /** The store's synced state as the last report left it, or `undefined` if it could not be read. */
-  let reportedState: Plain | undefined;
-  /** Whether the error on its way out is a second one for the same state; see `alreadyReported`. */
-  let otherError = false;
-  /** Whether the last report told of such an error. */
-  let reportedOther = false;
+  /**
+   * The last error reported since the engine recovered: `state` is the store's synced state as the
+   * report left it, or `undefined` if it could not be read, and `isSecond` whether it was a second
+   * error for that state; see `alreadyReported`.
+   */
+  let lastReport: { state: Plain | undefined; isSecond: boolean } | null = null;
+  /** Whether the error on its way out is such a second one. */
+  let isSecondError = false;
 
   const call = <T>(source: SyncErrorSource, run: () => T): T => {
     try {
@@ -219,8 +221,8 @@ export function createSyncEngine<S extends JsonObjectInput>(
     } catch (error) {
       const source = thrownBy;
       thrownBy = undefined;
-      reportedOther = otherError;
-      otherError = false;
+      lastReport = { state: undefined, isSecond: isSecondError };
+      isSecondError = false;
       const nested = reporting;
       reporting = true;
       try {
@@ -229,7 +231,8 @@ export function createSyncEngine<S extends JsonObjectInput>(
         onError(error, source);
       } finally {
         reporting = nested;
-        reportedState = storedState();
+        // `null` if `onError` made the engine recover.
+        if (lastReport !== null) lastReport.state = storedState();
       }
     }
   };
@@ -277,20 +280,19 @@ export function createSyncEngine<S extends JsonObjectInput>(
   };
 
   /**
-   * Whether to keep quiet about the `error` a retry before a local write threw: no synced key
-   * changed since the last report, which told of the same error or already of a second one.
-   * Reporting each would never end when a report changes the store, as an `onError` does that records
-   * errors there, not even each new message, since it may quote the store's state.
+   * Whether to keep quiet about the `error` a retry before a local write threw. An `onError` that
+   * records errors in the store would otherwise cause reports without end. Until a synced key
+   * changes, only one other error is reported, since each message may quote the store's state.
    */
   const alreadyReported = (error: unknown): boolean => {
     const { failure } = status.get();
-    if (failure === null) return false;
-    if (!reporting && !jsonEqual(storedState(), reportedState)) return false;
-    otherError =
-      !reportedOther &&
+    if (failure === null || lastReport === null) return false;
+    if (!reporting && !jsonEqual(storedState(), lastReport.state)) return false;
+    isSecondError =
+      !lastReport.isSecond &&
       (failure.source !== thrownBy ||
         messageOf(failure.error) !== messageOf(error));
-    return !otherError;
+    return !isSecondError;
   };
 
   /**
@@ -433,15 +435,19 @@ export function createSyncEngine<S extends JsonObjectInput>(
       applyingRemote = false;
     }
     const after = readStore();
-    // A store that ignored the change, such as one whose `setState` drops remote state without
-    // throwing, would otherwise write its old state back over every peer's. One that lacks only
-    // keys it did not hold, such as keys it cannot hold, took what it could.
+    // A store that ignored the change, as when its `setState` drops it without throwing, would
+    // otherwise write its old state back over every peer's. One that lacks only keys it did not
+    // hold took what it could.
     if (
       after === current &&
       changedPaths(patched, synced).some(([key]) => hasOwn(synced, key))
     ) {
       state.recordHeldKeys(synced);
-      state.recordAgreed(agreed ?? synced);
+      // A key the backend lacks, as without `seed`, was never agreed on.
+      const shared = Object.entries(synced).filter(([key]) =>
+        hasOwn(held, key),
+      );
+      state.recordIgnored(agreed ?? Object.fromEntries(shared), local);
       return;
     }
     const applied = readWellFormed(after, patched);
@@ -512,6 +518,8 @@ export function createSyncEngine<S extends JsonObjectInput>(
   const emitSynced = (event: "local" | "remote"): void => {
     // A remote change that arrived during the work may have failed, and still waits for its retry.
     if (state.missedRemote) status.keepFailure();
+    // The failure may still stand, as for a stopped write loop, but covers no later error.
+    else lastReport = null;
     status.emit(event);
   };
 

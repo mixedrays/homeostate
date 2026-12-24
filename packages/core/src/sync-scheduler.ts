@@ -83,8 +83,8 @@ export const createSyncScheduler = ({
     },
 
     /**
-     * Finish both changes before disconnecting, and a missed remote change, which `missedRemote`
-     * tells of, with what it keeps the store from sending. Old flushes must do nothing on reconnect.
+     * Finish both changes before disconnecting, and retry a remote change the store missed, which
+     * sends the local changes it held back. Old flushes must do nothing on reconnect.
      */
     finish: (missedRemote: boolean): void => {
       scheduledFlush = null;
