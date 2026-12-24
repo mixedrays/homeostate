@@ -168,12 +168,23 @@ A peer on another version of the app can send a state the node's type rejects, s
 renamed field, a new `types.enumeration` member or a stricter type. By default `applySnapshot`
 decides what happens to it, and that differs by build. In development it throws MST's type check
 error, which goes to `onError` or, without it, to the provider. With type checking disabled, as in
-production, it applies the state unchecked, so a field can hold a value of the wrong type, such as
-a number in a `types.identifier`.
+production, it depends on where the invalid value is:
 
-Pass `onInvalidSnapshot` to check each remote state against the node's type before it is applied,
-in every build, whatever MST's type checking is set to. An invalid state is never applied, not even
-its valid parts:
+- An item of a list or map, or a field of a model, is applied unchecked, so it can hold a value of
+  the wrong type, such as a number in a `types.identifier`. The two cases below are exceptions.
+- A property with a default, such as `done: false`, can go back to it, and a list or map sent as
+  `null` can be emptied. So can a whole `types.optional` around a `types.snapshotProcessor`, a
+  `types.refinement` or a model whose identifier changes: don't wrap a processor that migrates an
+  older shape in `types.optional`. MST does this when it updates a node in place, not when it
+  creates one, as for a new list item. The engine writes the default to the room, for every peer.
+- A `types.maybe`, `types.maybeNull` or `types.union` without a default throws, as in development,
+  unless the union has a `dispatcher`.
+
+A throw, in either build, can leave part of the state applied to the node.
+
+If peers can run different versions of the app, pass `onInvalidSnapshot`: the adapter then checks
+each remote state against the node's type before it is applied, in every build, whatever MST's type
+checking is set to. An invalid state is never applied, not even its valid parts:
 
 | `onInvalidSnapshot` | With an invalid remote state                                                                                                                                                          |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

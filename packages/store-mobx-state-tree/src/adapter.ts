@@ -45,8 +45,12 @@ export interface MobxStateTreeAdapterOptions {
    * - a function: called with MST's validation errors and the state, and the node is left as it
    *   is. What it throws goes where `'throw'`'s error goes
    *
-   * Without it, `applySnapshot` decides: in development it throws a type check error, and with
-   * type checking disabled, as in production, it applies the state unchecked.
+   * Without it, `applySnapshot` decides. In development it throws a type check error. With type
+   * checking disabled, as in production:
+   * - a list or map item, or a model field, is applied unchecked, except as below
+   * - a property with a default, or a whole `types.optional` around a `types.snapshotProcessor`,
+   *   can go back to its default, which the engine writes to the backend, for every peer
+   * - a `types.maybe` or another union without a default or a `dispatcher` throws
    *
    * A rejected state stays in the backend, and the node keeps its own state, so the next local
    * change writes the node's state over it, for every peer: whatever the peer changed is lost,

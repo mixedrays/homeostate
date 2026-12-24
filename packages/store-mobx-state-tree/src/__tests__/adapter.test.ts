@@ -538,6 +538,21 @@ describe("an invalid remote snapshot", () => {
       });
       expect(backend.read()).toEqual(invalid);
     });
+
+    it("writes the default over an invalid value of a property that has one", () => {
+      vi.stubEnv("NODE_ENV", "production");
+      const store = types.model({ n: 0 }).create({ n: 1 });
+      const backend = createMemoryBackend();
+      createSyncEngine({
+        backend,
+        adapter: createMobxStateTreeAdapter(store),
+      }).connect();
+
+      backend.receive({ n: "one" });
+
+      expect(getSnapshot(store)).toEqual({ n: 0 });
+      expect(backend.read()).toEqual({ n: 0 });
+    });
   });
 });
 
