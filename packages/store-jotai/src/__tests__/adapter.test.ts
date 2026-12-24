@@ -220,10 +220,13 @@ describe("JotaiAdapter of a record of atoms", () => {
     const adapter = createJotaiAdapter({
       draft: atomWithReset({ title: "" }),
       theme: atomWithStorage<"light" | "dark">("theme", "light"),
-      selectedId: atom<string>(),
+      selectedId: atom<string | undefined>(undefined),
       count: atom(
         (get) => get(todos).length,
-        (get, set, count: number) => set(todos, get(todos).slice(0, count)),
+        (get, set, count: number) => {
+          set(todos, get(todos).slice(0, count));
+          return count;
+        },
       ),
     });
     expectTypeOf(adapter.getState()).toEqualTypeOf<{
@@ -330,7 +333,7 @@ describe("JotaiAdapter of a record of atoms", () => {
   });
 
   it("keeps a key a peer removes absent when its atom starts undefined", () => {
-    const selectedId = atom<string>();
+    const selectedId = atom<string | undefined>(undefined);
     const atoms = { ...todoAtoms(), selectedId };
     const store = createStore();
     const backend = createMemoryBackend();
