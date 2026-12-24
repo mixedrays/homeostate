@@ -761,6 +761,40 @@ describe("a store that keeps rejecting a remote change", () => {
     ]);
   });
 
+  it("does not hide a later error behind a failure that outlived the recovery", () => {
+    const backend = createMemoryBackend();
+    const store = createTestStore(initial(), (next) => ({
+      ...next,
+      title: "own",
+    }));
+    const onError = vi.fn();
+    const engine = createSyncEngine({
+      backend,
+      adapter: store.adapter,
+      omit: ["draft"],
+      onError,
+    });
+    engine.connect();
+    const peer = { title: "peer", tags: ["a"] };
+    for (let i = 0; i < 10; i++) backend.receive(peer);
+    for (const message of ["a", "b"])
+      failRead(backend, store, new Error(message));
+    backend.receive(peer);
+    store.update((s) => ({ ...s, draft: "x" }));
+    backend.receive(peer);
+    expect(engine.getStatus().failure?.error).toBeInstanceOf(WriteLoopError);
+    onError.mockClear();
+    // Not heard of before the local change finds it.
+    backend.write({ title: "peer", tags: ["b"] });
+    const later = [new Error("c"), new Error("d")];
+    for (const error of later) failRead(backend, store, error);
+
+    for (const draft of ["xy", "xyz"]) store.update((s) => ({ ...s, draft }));
+
+    expect(onError.mock.calls.map(([error]) => error)).toEqual(later);
+    expect(engine.getStatus().failure?.error).toBe(later[1]);
+  });
+
   it("takes a value onError sets to repair it, at once", () => {
     const { backend, engine, reported } = rejecting({
       onError: (_error, store) =>
@@ -804,6 +838,16 @@ describe("a store that keeps rejecting a remote change", () => {
   });
 });
 
+/** A store that ignores a state whose `title` is not a string. */
+const ignoringStore = () => {
+  const store = createTestStore(initial());
+  const { setState } = store.adapter;
+  store.adapter.setState = (next) => {
+    if (typeof next.title === "string") setState(next);
+  };
+  return store;
+};
+
 describe("a store that differs from the backend without a local change", () => {
   describe.each([
     ["while connected", { title: "old", tags: ["a"] }],
@@ -811,11 +855,7 @@ describe("a store that differs from the backend without a local change", () => {
   ])("after it ignored a remote change %s", (_when, held) => {
     const ignoring = (revision?: () => undefined) => {
       const backend = createMemoryBackend(held);
-      const store = createTestStore(initial());
-      const { setState } = store.adapter;
-      store.adapter.setState = (next) => {
-        if (typeof next.title === "string") setState(next);
-      };
+      const store = ignoringStore();
       const engine = createSyncEngine({
         backend: revision ? { ...backend, revision } : backend,
         adapter: store.adapter,
@@ -861,6 +901,42 @@ describe("a store that differs from the backend without a local change", () => {
     });
   });
 
+  describe("after it ignored the state found on connect, without seeding", () => {
+    const unseeded = (schedule?: () => void) => {
+      const backend = createMemoryBackend({ title: 4 });
+      const store = ignoringStore();
+      createSyncEngine({
+        backend,
+        adapter: store.adapter,
+        omit: ["draft"],
+        seed: false,
+        schedule,
+      }).connect();
+      return { backend, store };
+    };
+
+    it("keeps the keys only it holds in a merge", () => {
+      const { backend, store } = unseeded(() => {});
+      backend.receive({ title: "peer" });
+
+      store.update((s) => ({ ...s, draft: "x" }));
+
+      expect(store.getState()).toEqual({
+        title: "peer",
+        tags: ["a"],
+        draft: "x",
+      });
+    });
+
+    it("does not send the keys only it holds with a remote change", () => {
+      const { backend } = unseeded();
+
+      backend.receive({ title: "peer" });
+
+      expect(backend.read()).toEqual({ title: "peer" });
+    });
+  });
+
   it.each([
     ["changes", (next: Doc): Doc => ({ ...next, title: "own" })],
     ["adds", (next: Doc) => ({ ...next, own: 1 })],
@@ -897,4 +973,68 @@ describe("a store that differs from the backend without a local change", () => {
       expect(engine.getStatus().failure?.error).toBeInstanceOf(WriteLoopError);
     },
   );
+});
+
+describe("a local change merged with a remote one the store ignored", () => {
+  describe.each<[string, { schedule?: boolean; batchWrites?: boolean }]>([
+    ["the retry of one that failed", {}],
+    ["a scheduled one", { schedule: true }],
+    ["one that arrived before the batched write", { batchWrites: true }],
+  ])("%s", (_name, { schedule = false, batchWrites = false }) => {
+    const ignoredWithLocal = ({ seed = true } = {}) => {
+      const backend = createMemoryBackend({ title: "old", tags: ["a"] });
+      const store = ignoringStore();
+      store.adapter.batchWrites = batchWrites;
+      const flushes: (() => void)[] = [];
+      const engine = createSyncEngine({
+        backend,
+        adapter: store.adapter,
+        omit: ["draft"],
+        seed,
+        schedule: schedule ? (flush) => flushes.push(flush) : undefined,
+        onError: () => {},
+      });
+      engine.connect();
+      const ignored = { title: 5, tags: ["a"] };
+      const editLocally = () =>
+        store.update((s) => ({ ...s, tags: ["a", "local"] }));
+      if (batchWrites) editLocally();
+      if (!schedule && !batchWrites)
+        failRead(backend, store, new Error("once"));
+      backend.receive(ignored);
+      if (!batchWrites) editLocally();
+      expect(backend.read()).toEqual(ignored);
+      return {
+        backend,
+        store,
+        engine,
+        receive: (state: object) => {
+          backend.receive({ ...state });
+          for (const flush of flushes.splice(0)) flush();
+        },
+      };
+    };
+
+    it("is sent with the next remote change", () => {
+      const { backend, store, receive } = ignoredWithLocal();
+
+      receive({ title: 6, tags: ["a"] });
+      receive({ title: "peer", tags: ["remote", "a"] });
+
+      const both = { title: "peer", tags: ["remote", "a", "local"] };
+      expect(backend.read()).toEqual(both);
+      expect(store.getState()).toEqual({ ...both, draft: "" });
+    });
+
+    it("makes no difference after a reconnect", () => {
+      const { backend, engine, receive } = ignoredWithLocal({ seed: false });
+      engine.disconnect();
+      backend.receive({ title: "peer" });
+      engine.connect();
+
+      receive({ title: "newer" });
+
+      expect(backend.read()).toEqual({ title: "newer" });
+    });
+  });
 });

@@ -19,6 +19,9 @@ A local change merged with a remote one is now also written when the merge adds 
 cannot hold. Before, a store that kept its state object then, such as a MobX-State-Tree node, was
 taken to have ignored the remote change, and the local change was not written.
 
+A local change merged with a remote one that the store ignores, such as one a MobX-State-Tree node
+skips, is no longer replaced by the next remote change, but merged with it and sent.
+
 With `schedule`, a remote change that arrives during the engine's own write is now merged with the
 next local change. Before, that change was compared with a state the backend no longer held, and
 could revert it.

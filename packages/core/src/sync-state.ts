@@ -39,6 +39,8 @@ export const createSyncState = ({
   let agreed: JsonObject | undefined;
   /** Whether the store lacks a remote change, since reading or applying it threw. */
   let missedRemote = false;
+  /** Whether the store ignored a merge with a local change, for the next remote change to merge. */
+  let ignoredLocal = false;
   let heldKeys: ReadonlySet<string> = new Set();
   /** Counts reads for remote changes, including ones nested inside a write. */
   let remoteReads = 0;
@@ -51,8 +53,11 @@ export const createSyncState = ({
   };
 
   const readRemote = (mergeLocal: boolean): RemoteChange => {
-    const change = { agreed, mergeLocal: mergeLocal || missedRemote };
-    missedRemote = false;
+    const change = {
+      agreed,
+      mergeLocal: mergeLocal || missedRemote || ignoredLocal,
+    };
+    missedRemote = ignoredLocal = false;
     remoteReads++;
     lastSynced = undefined;
     try {
@@ -114,7 +119,7 @@ export const createSyncState = ({
     /** Reconciliation runs before subscribing, so the seed write can use what we just read. */
     reconcile: (seed: (held: JsonObject) => JsonObject): JsonObject => {
       // An apply during which a subscriber disconnected may have failed after `disconnect`.
-      missedRemote = false;
+      missedRemote = ignoredLocal = false;
       const held = read();
       const next = seed(held);
       if (next !== held) write(next, held);
@@ -142,6 +147,15 @@ export const createSyncState = ({
       // Keep the objects the store already shares with the backend.
       lastSynced = agreed = known;
       return undefined;
+    },
+
+    /**
+     * The store ignored the remote change just read, and with it a merged local change if `local`.
+     * Local changes are told from `base` from now on.
+     */
+    recordIgnored: (base: JsonObject, local: boolean): void => {
+      agreed = base;
+      ignoredLocal = local;
     },
 
     /** Tell local changes from `base` from now on. */
