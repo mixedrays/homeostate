@@ -15,7 +15,7 @@ It keeps the observable fields of a store in sync with a CRDT backend such as Yj
 npm install @homeostate/core @homeostate/store-mobx mobx @homeostate/crdt-yjs yjs
 ```
 
-`mobx` 6 or 7 is a peer dependency.
+`mobx` 6.1 or later, or 7, is a peer dependency.
 
 ## Usage
 
