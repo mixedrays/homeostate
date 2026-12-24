@@ -120,8 +120,10 @@ export function atomWithSync(
   >;
 
   // An atom with no dependencies, read once per store, so its value is per store.
-  const slotAtom = atom((): StoreSlot => ({}));
-  slotAtom.debugPrivate = true;
+  const slotAtom = Object.assign(
+    atom((): StoreSlot => ({})),
+    { debugPrivate: true },
+  );
 
   /**
    * The engine of the store mounted last. Connected is what holds other stores off: Jotai runs

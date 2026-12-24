@@ -24,7 +24,31 @@ const errorsFrom = (mount: () => void): unknown[] => {
   return [];
 };
 
-describe("atomWithSync", () => {
+/** Whether the installed Jotai hands a new atom its store, as `atomWithSync` needs. */
+const givesStore = ((): boolean => {
+  const onInit = vi.fn();
+  const probe = atom(0);
+  Object.assign(probe, { INTERNAL_onInit: onInit, unstable_onInit: onInit });
+  createStore().get(probe);
+  return onInit.mock.calls.length > 0;
+})();
+
+it.skipIf(givesStore)(
+  "throws on mount when Jotai does not give it the store",
+  () => {
+    const syncedAtom = atomWithSync(atom({ count: 0 }), {
+      backend: createMemoryBackend(),
+    });
+
+    expect(errorsFrom(() => createStore().sub(syncedAtom, () => {}))).toEqual([
+      expect.objectContaining({
+        message: expect.stringContaining("needs Jotai 2.12 or later") as string,
+      }),
+    ]);
+  },
+);
+
+describe.skipIf(!givesStore)("atomWithSync", () => {
   describe("lifetime", () => {
     it("connects when the atom is first mounted", () => {
       const counterAtom = atom<Counter>({ count: 0, label: "a" });

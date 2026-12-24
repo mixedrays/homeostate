@@ -4,6 +4,7 @@ import { createSyncEngine } from "@homeostate/core";
 import {
   createTestStore,
   describeCrdtBackend,
+  prototypeHijacks,
   threeTodos,
   toggleTodo,
   type TodoState,
@@ -16,6 +17,7 @@ import {
   type AutomergeDocSource,
   type AutomergeHandle,
 } from "../index.js";
+import { needProtoKey } from "./proto-key.js";
 
 const NAME = "shared";
 
@@ -60,6 +62,46 @@ describeCrdtBackend("createAutomergeBackend", {
   containerId: (handle, path) => A.getObjectId(at(handle, path) as object),
   // Text reads as a string, and every other string as an `ImmutableString`.
   isText: (handle, path) => typeof at(handle, path) === "string",
+  knownFailures: needProtoKey(
+    "never lets a __proto__ entry in containers other code built reach the store",
+    "never lets a __proto__ key in a value other code stored reach the store",
+  ),
+});
+
+/**
+ * Written by Automerge 3.4.1: `shared.settings` is
+ * `{"theme":"dark","__proto__":{"isAdmin":true},"panels":[{"id":"p","__proto__":{"isAdmin":true}}]}`.
+ */
+const protoKeys = new Uint8Array([
+  133, 111, 74, 131, 90, 36, 25, 147, 0, 241, 1, 1, 1, 1, 1, 29, 49, 233, 161,
+  96, 102, 109, 54, 141, 104, 34, 142, 15, 156, 212, 14, 119, 230, 234, 163,
+  176, 20, 206, 47, 244, 202, 145, 208, 28, 47, 22, 172, 6, 1, 2, 3, 2, 19, 2,
+  35, 2, 64, 2, 86, 2, 12, 1, 4, 2, 16, 17, 6, 19, 12, 21, 74, 33, 2, 35, 2, 52,
+  4, 66, 14, 86, 12, 87, 5, 128, 1, 2, 127, 0, 127, 1, 127, 15, 127, 0, 127, 0,
+  127, 7, 0, 1, 14, 0, 0, 1, 127, 1, 3, 2, 126, 3, 4, 4, 5, 2, 7, 126, 12, 13,
+  0, 8, 3, 0, 0, 4, 0, 6, 2, 0, 127, 8, 2, 1, 0, 3, 127, 118, 122, 6, 115, 104,
+  97, 114, 101, 100, 8, 115, 101, 116, 116, 105, 110, 103, 115, 9, 95, 95, 112,
+  114, 111, 116, 111, 95, 95, 6, 112, 97, 110, 101, 108, 115, 5, 116, 104, 101,
+  109, 101, 7, 105, 115, 65, 100, 109, 105, 110, 0, 5, 125, 9, 95, 95, 112, 114,
+  111, 116, 111, 95, 95, 2, 105, 100, 7, 105, 115, 65, 100, 109, 105, 110, 0, 1,
+  15, 0, 15, 1, 6, 5, 3, 1, 3, 0, 124, 2, 4, 1, 0, 4, 1, 126, 0, 4, 2, 1, 5, 0,
+  126, 2, 0, 4, 22, 2, 0, 126, 2, 22, 100, 97, 114, 107, 112, 15, 0, 0,
+]);
+
+it("never lets a __proto__ key an older Automerge stored reach the store", () => {
+  const store = createTestStore<Root>({});
+  createSyncEngine({
+    backend: createAutomergeBackend(
+      createAutomergeHandle(A.load<Root>(protoKeys)),
+      NAME,
+    ),
+    adapter: store.adapter,
+  }).connect();
+
+  expect(store.getState()).toEqual({
+    settings: { theme: "dark", panels: [{ id: "p" }] },
+  });
+  expect(prototypeHijacks(store.getState())).toEqual([]);
 });
 
 describe("two peers that each create the synced map", () => {
@@ -722,9 +764,10 @@ describe("Counters other Automerge code stores", () => {
   });
 });
 
-// Automerge 3.4.1 and 3.5.0 put the insert one index low in the view, not in `A.save`, when one
-// merge brings a list item's delete and a concurrent update of it with an insert after it. The
-// first two tests fail until a fixed Automerge is installed. TODO(upstream issue URL).
+// Automerge before 3.6.0 puts the insert one index low in the view, not in `A.save`, when one
+// merge brings a list item's delete and a concurrent update of it with an insert after it. Once
+// the peer floor is 3.6.0, make these tests plain `it` and update the docs note.
+// TODO(upstream issue URL).
 describe("a delete and a concurrent update with an insert after it, merged at once", () => {
   /**
    * Two peers change `[1, 2]` at once: one sets index 1 to 5 and inserts 6 after it, the other
@@ -771,7 +814,14 @@ describe("a delete and a concurrent update with an insert after it, merged at on
   /** What the document holds, read afresh from its saved bytes rather than from its view. */
   const saved = (doc: A.Doc<Root>): unknown => A.load<Root>(A.save(doc))[NAME];
 
-  it.fails("reads the list the document holds", () => {
+  const viewIsRight = ((): boolean => {
+    const { fork, update } = concurrentEdits();
+    const merged = A.loadIncremental(fork(4), update);
+    return JSON.stringify(merged[NAME]) === '{"list":[1,5,6]}';
+  })();
+  const test = viewIsRight ? it : it.fails;
+
+  test("reads the list the document holds", () => {
     const { handle, backend, store, engine } = thirdPeer();
 
     expect(saved(handle.doc())).toEqual({ list: [1, 5, 6] });
@@ -780,7 +830,7 @@ describe("a delete and a concurrent update with an insert after it, merged at on
     engine.disconnect();
   });
 
-  it.fails("edits the item the store changed, for every peer", () => {
+  test("edits the item the store changed, for every peer", () => {
     const { handle, store, engine, left, right } = thirdPeer();
 
     // The user edits the 6, wherever the store shows it.
@@ -798,18 +848,4 @@ describe("a delete and a concurrent update with an insert after it, merged at on
     });
     engine.disconnect();
   });
-
-  // Canary in plain Automerge. Once it fails, a fixed Automerge is installed: raise the
-  // `@automerge/automerge` peer floor to it, make the tests above plain `it`, update the docs
-  // note, and drop this test.
-  it.fails(
-    "canary: Automerge's own view of the merged document is right",
-    () => {
-      const { fork, update } = concurrentEdits();
-
-      const merged = A.loadIncremental(fork(4), update);
-
-      expect(merged[NAME]).toEqual({ list: [1, 5, 6] });
-    },
-  );
 });

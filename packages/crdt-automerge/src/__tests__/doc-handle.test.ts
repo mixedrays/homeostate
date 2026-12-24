@@ -13,6 +13,7 @@ import {
   describeCrdtBackend,
 } from "@homeostate/core/conformance";
 import { createAutomergeBackend } from "../index.js";
+import { needProtoKey } from "./proto-key.js";
 
 const NAME = "shared";
 
@@ -85,6 +86,9 @@ describeCrdtBackend("createAutomergeBackend with a DocHandle", {
       (doc[NAME] as Root)[key] = value;
     });
   },
+  knownFailures: needProtoKey(
+    "never lets a __proto__ key in a value other code stored reach the store",
+  ),
 });
 
 /** One end of an in-memory network, which delivers each message to the other end. */
