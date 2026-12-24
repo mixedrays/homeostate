@@ -106,7 +106,7 @@ export function atomWithSync<
 export function atomWithSync<R extends SyncedAtoms<R>>(
   atoms: R,
   options: NoInfer<AtomWithSyncOptions<SyncedAtomsState<R>>>,
-): SyncedAtom<SyncedAtomsState<R>>;
+): WritableAtom<SyncedAtomsState<R>, [SyncedAtomsState<R>], unknown>;
 
 export function atomWithSync(
   target: SyncedAtom<object> | AnyAtoms,
