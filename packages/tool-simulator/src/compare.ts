@@ -8,12 +8,12 @@ export interface Difference {
   right: unknown;
 }
 
-type Plain = Record<string, unknown>;
+export type Plain = Record<string, unknown>;
 
-const isRecord = (value: unknown): value is Plain =>
+export const isRecord = (value: unknown): value is Plain =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-const hasOwn = (object: object, key: string): boolean =>
+export const hasOwn = (object: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(object, key);
 
 /** `value` as JSON stores it: functions and `undefined` dropped, a Date as a string. */
