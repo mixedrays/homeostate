@@ -18,3 +18,7 @@ before. Pass `onError` with such an adapter.
 A local change merged with a remote one is now also written when the merge adds only keys the store
 cannot hold. Before, a store that kept its state object then, such as a MobX-State-Tree node, was
 taken to have ignored the remote change, and the local change was not written.
+
+With `schedule`, a remote change that arrives during the engine's own write is now merged with the
+next local change. Before, that change was compared with a state the backend no longer held, and
+could revert it.

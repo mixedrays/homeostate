@@ -133,7 +133,8 @@ export const createSyncState = ({
       if (!missedRemote) {
         if (lastSynced === undefined)
           return pending ? readRemote(true) : undefined;
-        if (unchanged(revision())) return undefined;
+        // The revision recorded after an own write covers a change that arrived during it.
+        if (!pending && unchanged(revision())) return undefined;
       }
       const known = missedRemote ? agreed : lastSynced;
       const change = readRemote(true);

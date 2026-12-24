@@ -2753,6 +2753,31 @@ describe("createSyncEngine", () => {
         expect(backend.read()).toEqual(merged);
       });
 
+      it("merges a remote change that arrived during the engine's own write", () => {
+        const { backend, previous } = checkedBackend();
+        const store = createTestStore(threeTodos());
+        createSyncEngine({
+          backend,
+          adapter: store.adapter,
+          schedule: () => {},
+        }).connect();
+        const { write } = backend;
+        backend.write = (next, held) => {
+          backend.write = write;
+          write(next, held);
+          // A peer's change, relayed while the write's notifications run.
+          backend.receive(setSearchTerm(next as TodoState, "remote"));
+        };
+        store.update((s) => toggleTodo(s, "1"));
+
+        store.update((s) => toggleTodo(s, "2"));
+
+        const relayed = setSearchTerm(toggleTodo(threeTodos(), "1"), "remote");
+        expect(previous.at(-1)).toEqual(relayed);
+        expect(backend.read()).toEqual(toggleTodo(relayed, "2"));
+        expect(store.getState()).toEqual(toggleTodo(relayed, "2"));
+      });
+
       it("sends one remote event for the apply and the write of the local change", () => {
         const backend = createMemoryBackend();
         const store = createTestStore(threeTodos());
