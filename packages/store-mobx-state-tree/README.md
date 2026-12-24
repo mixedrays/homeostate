@@ -15,7 +15,7 @@ It keeps a state tree node in sync with a CRDT backend such as Yjs, Loro or Auto
 npm install @homeostate/core @homeostate/store-mobx-state-tree mobx mobx-state-tree @homeostate/crdt-yjs yjs
 ```
 
-`mobx` 6 or 7 and `mobx-state-tree` 7 or 8 are peer dependencies.
+`mobx` 6 or 7 and `mobx-state-tree` 7.1+ or 8 are peer dependencies.
 
 ## Usage
 

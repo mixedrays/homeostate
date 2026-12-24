@@ -536,6 +536,7 @@ describe("an invalid remote snapshot", () => {
       expect(getSnapshot(store)).toEqual({
         items: [kept, { id: 2, title: "bad" }],
       });
+      expect(backend.read()).toEqual(invalid);
     });
   });
 });
