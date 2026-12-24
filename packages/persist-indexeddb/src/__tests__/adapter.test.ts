@@ -45,6 +45,19 @@ describe("createIndexedDbAdapter", () => {
     expect((await create("b").load("doc")).updates).toEqual([]);
   });
 
+  it.each(["append", "compact"] as const)(
+    "stores only the viewed bytes on %s of a partial Buffer view",
+    async (method) => {
+      const adapter = create(`view-${method}`);
+      const backing = Buffer.from(new ArrayBuffer(4));
+      backing.set([9, 1, 2, 9]);
+      await adapter[method]("doc", backing.subarray(1, 3), 0);
+      const [update] = (await adapter.load("doc")).updates;
+
+      expect([...new Uint8Array(update.buffer)]).toEqual([1, 2]);
+    },
+  );
+
   it("reopens the database after close", async () => {
     const adapter = create();
     await adapter.append("doc", new Uint8Array([1]));
