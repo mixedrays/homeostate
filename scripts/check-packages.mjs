@@ -1,5 +1,6 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -50,6 +51,10 @@ try {
       const link = join(dest, "node_modules", dep);
       mkdirSync(dirname(link), { recursive: true });
       symlinkSync(join(source, "node_modules", dep), link, "dir");
+      const types = join("node_modules/@types", dep);
+      if (!existsSync(join(source, types))) continue;
+      mkdirSync(join(dest, "node_modules/@types"), { recursive: true });
+      symlinkSync(join(source, types), join(dest, types), "dir");
     }
     for (const [path, entry] of Object.entries(pkg.exports)) {
       const specifier = name + path.slice(1);
@@ -68,6 +73,19 @@ try {
     ["--noEmit", "--strict", "--skipLibCheck", "--module", "nodenext", fixture],
     { cwd: consumer, stdio: "inherit" },
   );
+  // --skipLibCheck also hides what our own declarations import but a dependency lacks.
+  const { stdout } = spawnSync(
+    "tsc",
+    [
+      ...["--noEmit", "--strict", "--target", "esnext"],
+      ...["--module", "esnext", "--moduleResolution", "bundler", fixture],
+    ],
+    { cwd: consumer, encoding: "utf8" },
+  );
+  const errors = stdout
+    .split("\n")
+    .filter((line) => line.startsWith("node_modules/@homeostate/"));
+  assert.equal(errors.join("\n"), "", "Packed declarations do not typecheck");
   execFileSync(process.execPath, [fixture], {
     cwd: consumer,
     stdio: "inherit",

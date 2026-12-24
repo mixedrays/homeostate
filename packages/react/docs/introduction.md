@@ -15,7 +15,7 @@ package, and core loads no React code.
 npm install @homeostate/react
 ```
 
-It needs React 18 or 19, as a peer dependency. The project's CI runs React 19 only.
+It needs React 18 or 19, as a peer dependency.
 
 ## Usage
 
