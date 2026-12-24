@@ -1,8 +1,15 @@
+import { transaction } from "mobx";
 import {
+  applyPatch,
   applySnapshot,
+  escapeJsonPath,
+  getChildType,
+  getEnv,
   getIdentifier,
   getSnapshot,
   getType,
+  hasEnv,
+  hasParent,
   isMapType,
   isStateTreeNode,
   onPatch,
@@ -41,7 +48,9 @@ export interface MobxStateTreeAdapterOptions {
    * - `'throw'`: throws MST's type check error, as MST's `typecheck` does. The engine hands it to
    *   `onError` with the source `'store'`; without `onError` it reaches the provider that
    *   delivered the change, and `connect()` throws it
-   * - `'skip'`: leaves the node as it is and reports nothing
+   * - `'skip'`: leaves the node as it is and reports nothing. What `applySnapshot` throws for a
+   *   state that passes the check, such as one with a map entry stored under another key than its
+   *   identifier, is still thrown
    * - a function: called with MST's validation errors and the state, and the node is left as it
    *   is. What it throws goes where `'throw'`'s error goes
    *
@@ -76,7 +85,10 @@ const identifierIn = (
     : undefined;
 };
 
-/** The state tree node of `node` at `key`, if it holds one */
+/**
+ * The state tree node of `node` at `key`, if it holds one. Reads the value, so call it only where
+ * the snapshot holds an object: a `types.reference`, a string there, throws if its target is gone.
+ */
 const childNode = (
   node: IAnyStateTreeNode,
   key: string | number,
@@ -99,7 +111,7 @@ const findReorderedLists = (
 ): void => {
   if (current === next || !isObject(current) || !isObject(next)) return;
   const visit = (key: string | number, from: unknown, to: unknown): void => {
-    if (from === to) return;
+    if (from === to || !isObject(from)) return;
     const child = childNode(node, key);
     if (child) findReorderedLists(child, from, to, found);
   };
@@ -114,7 +126,7 @@ const findReorderedLists = (
   if (current.length === next.length) {
     const changed: number[] = [];
     for (let i = 0; i < current.length; i++) {
-      if (current[i] === next[i]) continue;
+      if (current[i] === next[i] || !isObject(current[i])) continue;
       const item = items[i];
       const id = isStateTreeNode(item) ? getIdentifier(item) : null;
       // Without an identifier, MST recreates a changed item in any case.
@@ -134,7 +146,7 @@ const findReorderedLists = (
   const indexOf = new Map<string, number>();
   const attributes = new Set<string | undefined>();
   for (let i = 0; i < current.length; i++) {
-    if (kept.has(current[i])) continue;
+    if (kept.has(current[i]) || !isObject(current[i])) continue;
     const item = items[i];
     const id = isStateTreeNode(item) ? getIdentifier(item) : null;
     if (id === null) continue;
@@ -169,11 +181,53 @@ const listenToReorderedLists = <S extends JsonObjectInput>(
   };
 };
 
+/**
+ * Replaces each destroyed node that a failed apply of `next` left under `node`, whose snapshot
+ * was `before`. With type checking disabled, MST destroys a model whose identifier or type changes
+ * before it creates the new one. If that throws, the destroyed one stays in the tree, ignores local
+ * changes, and makes the next apply to it throw. Creates the instance of every node it looks at.
+ */
+const replaceDestroyedNodes = (
+  node: IAnyStateTreeNode,
+  before: object,
+  next: unknown,
+): void => {
+  // A list whose length changed took `next`, so what threw came after it.
+  if (Array.isArray(before) && before.length !== (node as unknown[]).length)
+    return;
+  const applied = (isObject(next) ? next : {}) as Record<string, unknown>;
+  const kept = new Set(Object.values(applied));
+  for (const [key, value] of Object.entries(before)) {
+    if (!isObject(value) || kept.has(value)) continue;
+    const child = childNode(node, key);
+    if (child === undefined) continue;
+    if (hasParent(child)) {
+      replaceDestroyedNodes(child, value, applied[key]);
+      continue;
+    }
+    const env: unknown = hasEnv(node) ? getEnv(node) : undefined;
+    applyPatch(node, {
+      op: "replace",
+      path: `/${escapeJsonPath(key)}`,
+      value: getChildType(node, key).create(value, env),
+    });
+  }
+};
+
+/**
+ * The snapshots nodes had after a failed apply and its undoing. They equal the ones before, but MST
+ * reports them as new. Taken for a local change, each would make the engine retry the apply, which
+ * leaves another one, until MobX gives up after 100.
+ */
+const leftByFailedApply = new WeakSet<object>();
+
 class MobxStateTreeAdapter<
   S extends JsonObjectInput,
 > implements StoreAdapter<S> {
   private node: SnapshotNode<S>;
   private onInvalidSnapshot: MobxStateTreeAdapterOptions["onInvalidSnapshot"];
+  /** The last snapshot the listeners heard of; a node with another one has a change to report. */
+  private reported: S | undefined;
 
   constructor(node: SnapshotNode<S>, options: MobxStateTreeAdapterOptions) {
     this.node = node;
@@ -198,6 +252,34 @@ class MobxStateTreeAdapter<
         }
       }
     }
+    // In one batch, so that no reaction sees the partly applied state.
+    transaction(() => {
+      const before = getSnapshot(this.node);
+      try {
+        this.apply(state);
+      } catch (error) {
+        this.restore(before, state);
+        if (before === this.reported || leftByFailedApply.has(before))
+          leftByFailedApply.add(getSnapshot(this.node));
+        throw error;
+      }
+    });
+  }
+
+  /** Undoes a failed apply of `state`, which kept every property MST assigned before the throw. */
+  private restore(before: S, state: S): void {
+    // The second pass runs the hooks of the nodes the first one created again, by creating their
+    // instances, and undoes what those changed. Left for later, that would be a local change.
+    for (let pass = 0; pass < 2; pass++)
+      try {
+        replaceDestroyedNodes(this.node, before, state);
+        this.apply(before);
+      } catch {
+        // A hook may throw. The error to report is still the one of the apply.
+      }
+  }
+
+  private apply(state: S): void {
     const stop = listenToReorderedLists(this.node, state);
     try {
       applySnapshot(this.node, state);
@@ -212,7 +294,10 @@ class MobxStateTreeAdapter<
    * `onStoreChange` throws is logged here instead, as MobX logs what its reactions throw.
    */
   subscribe(onStoreChange: () => void): Unsubscribe {
-    return onSnapshot(this.node, () => {
+    this.reported ??= getSnapshot(this.node);
+    return onSnapshot(this.node, (snapshot) => {
+      if (leftByFailedApply.has(snapshot)) return;
+      this.reported = snapshot;
       try {
         onStoreChange();
       } catch (error) {
@@ -228,7 +313,8 @@ class MobxStateTreeAdapter<
 /**
  * Creates a MobX-State-Tree adapter that syncs a tree node through its snapshots.
  * Snapshots go to the backend once per action, and remote changes are applied
- * with `applySnapshot`, so instances with identifiers are reconciled in place.
+ * with `applySnapshot`, so instances with identifiers are reconciled in place. A remote state it
+ * throws for leaves the node as it was.
  *
  * Pass `onInvalidSnapshot` to check each remote state against the node's type in every build,
  * and to decide what happens to one that does not fit; see `MobxStateTreeAdapterOptions`.

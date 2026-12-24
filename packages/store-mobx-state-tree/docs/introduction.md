@@ -191,6 +191,13 @@ const engine = syncStateTree(store, {
 Each error holds the rejected `value`, and the path to it as `context`; its type is exported as
 `SnapshotValidationError`. The check validates the whole state on every remote change.
 
+When `applySnapshot` itself throws, with or without the option, the error is thrown, even with
+`"skip"`, and the node goes back to the state it had. It throws for some states that pass the
+check, such as one with a map entry stored under another key than its identifier. No reaction or
+snapshot listener sees what was applied before the throw; patch listeners hear of it and of its
+undoing. A node the state had already removed or replaced is created again, so its lifecycle hooks
+run and its volatile state is lost.
+
 A rejected state stays in the room while the node keeps its own. What the next local change does
 depends on whether the rejection threw:
 
