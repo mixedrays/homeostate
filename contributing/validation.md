@@ -7,6 +7,7 @@ pnpm format      # CI runs pnpm format:check
 pnpm lint
 pnpm typecheck
 pnpm test
+pnpm check:packages  # build, pack, typecheck and import each published entry point
 ```
 
 If you change the docs site, also run `pnpm --filter @homeostate/docs build`. The docs workflow builds the site on every PR.

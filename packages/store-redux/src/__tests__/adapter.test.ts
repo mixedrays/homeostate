@@ -7,10 +7,8 @@ import {
 } from "@reduxjs/toolkit";
 import { legacy_createStore, type Reducer, type UnknownAction } from "redux";
 import { createSyncEngine } from "@homeostate/core";
-import {
-  createMemoryBackend,
-  type MemoryBackend,
-} from "@homeostate/core/testing";
+import { describeStoreAdapter } from "@homeostate/core/conformance";
+import { createMemoryBackend } from "@homeostate/core/testing";
 import {
   createReduxAdapter,
   REPLACE_STATE,
@@ -19,6 +17,28 @@ import {
   type ReduxLikeStore,
   type ReplaceStateAction,
 } from "../index.js";
+
+describeStoreAdapter("Redux Toolkit", (initialState) => {
+  const slice = createSlice({
+    name: "todos",
+    initialState,
+    reducers: {
+      toggleFirst(state) {
+        state.todos[0].completed = !state.todos[0].completed;
+      },
+      search(state, action: PayloadAction<string>) {
+        state.searchTerm = action.payload;
+      },
+    },
+  });
+  const store = configureStore({ reducer: withHomeostate(slice.reducer) });
+  return {
+    adapter: createReduxAdapter(store),
+    view: store.getState,
+    toggleFirst: () => store.dispatch(slice.actions.toggleFirst()),
+    search: (term) => store.dispatch(slice.actions.search(term)),
+  };
+});
 
 interface Todo {
   id: string;
@@ -53,84 +73,29 @@ const createTodoStore = () => configureStore({ reducer: todos.reducer });
 const milk: Todo = { id: "1", title: "Milk", done: false };
 const bread: Todo = { id: "2", title: "Bread", done: false };
 
-const countingWrites = (backend: MemoryBackend) => {
-  const writes: unknown[] = [];
-  const counting: MemoryBackend = {
-    ...backend,
-    write: (next) => {
-      writes.push(next);
-      backend.write(next);
-    },
-  };
-  return { backend: counting, writes };
-};
-
 describe("ReduxAdapter", () => {
-  it("seeds the backend, writes dispatched changes, and applies remote changes", () => {
-    const store = createTodoStore();
-    const backend = createMemoryBackend();
-    const engine = createSyncEngine({
-      backend,
-      adapter: createReduxAdapter(store, replaced),
-    });
-
-    engine.connect();
-    expect(backend.read()).toEqual({ filter: "all", todos: [] });
-
-    store.dispatch(added(milk));
-    expect(backend.read()).toEqual({ filter: "all", todos: [milk] });
-
-    backend.receive({ filter: "done", todos: [{ ...milk, done: true }] });
-    expect(store.getState()).toEqual({
-      filter: "done",
-      todos: [{ ...milk, done: true }],
-    });
-  });
-
-  it("adopts a non-empty backend as the initial state", () => {
-    const store = createTodoStore();
-    const backend = createMemoryBackend({ filter: "open", todos: [bread] });
-
-    createSyncEngine({
-      backend,
-      adapter: createReduxAdapter(store, replaced),
-    }).connect();
-
-    expect(store.getState()).toEqual({ filter: "open", todos: [bread] });
-  });
-
   it("writes only when a dispatch produces a new state", () => {
     const store = createTodoStore();
-    const { backend, writes } = countingWrites(createMemoryBackend());
+    const backend = createMemoryBackend();
+    const write = vi.spyOn(backend, "write");
     createSyncEngine({
       backend,
       adapter: createReduxAdapter(store, replaced),
     }).connect();
     store.dispatch(added(milk));
-    expect(writes).toHaveLength(2);
+    expect(write).toHaveBeenCalledTimes(2);
 
     store.dispatch({ type: "unrelated/action" });
     store.dispatch(toggled("missing"));
-    expect(writes).toHaveLength(2);
+    expect(write).toHaveBeenCalledTimes(2);
 
     store.dispatch(toggled(milk.id));
-    expect(writes).toHaveLength(3);
-  });
-
-  it("does not echo a remote change back to the backend", () => {
-    const store = createTodoStore();
-    const { backend, writes } = countingWrites(createMemoryBackend());
-    createSyncEngine({
-      backend,
-      adapter: createReduxAdapter(store, replaced),
-    }).connect();
-    expect(writes).toHaveLength(1);
+    expect(write).toHaveBeenCalledTimes(3);
 
     backend.receive({ filter: "all", todos: [milk] });
     store.dispatch({ type: "unrelated/action" });
-
     expect(store.getState().todos).toEqual([milk]);
-    expect(writes).toHaveLength(1);
+    expect(write).toHaveBeenCalledTimes(3);
   });
 
   it("applies remote changes to Immer-frozen state and keeps untouched items", () => {
@@ -255,7 +220,8 @@ describe("ReduxAdapter", () => {
 
     it("reports it to onError as a store error and leaves the backend alone", () => {
       const store = configureStore({ reducer: counter.reducer });
-      const { backend, writes } = countingWrites(createMemoryBackend());
+      const backend = createMemoryBackend();
+      const write = vi.spyOn(backend, "write");
       const errors: [unknown, string][] = [];
       const engine = createSyncEngine({
         backend,
@@ -263,7 +229,7 @@ describe("ReduxAdapter", () => {
         onError: (error, source) => errors.push([error, source]),
       });
       engine.connect();
-      writes.length = 0;
+      write.mockClear();
 
       backend.receive({ count: 5 });
 
@@ -273,7 +239,7 @@ describe("ReduxAdapter", () => {
       expect(engine.getStatus().failure?.source).toBe("store");
       expect(store.getState()).toEqual({ count: 0 });
       expect(backend.read()).toEqual({ count: 5 });
-      expect(writes).toHaveLength(0);
+      expect(write).not.toHaveBeenCalled();
     });
 
     it("fails connect() to a room that holds state", () => {
@@ -338,23 +304,6 @@ describe("ReduxAdapter", () => {
     backend.receive({ count: 0 });
 
     expect(store.getState()).toEqual({ count: 0 });
-  });
-
-  it("stops both directions after disconnect", () => {
-    const store = createTodoStore();
-    const backend = createMemoryBackend();
-    const engine = createSyncEngine({
-      backend,
-      adapter: createReduxAdapter(store, replaced),
-    });
-    engine.connect();
-
-    engine.disconnect();
-    store.dispatch(added(milk));
-    expect(backend.read()).toEqual({ filter: "all", todos: [] });
-
-    backend.receive({ filter: "done", todos: [] });
-    expect(store.getState()).toEqual({ filter: "all", todos: [milk] });
   });
 });
 

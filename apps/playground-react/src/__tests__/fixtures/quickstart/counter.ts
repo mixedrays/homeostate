@@ -14,21 +14,6 @@ export const provider = new WebsocketProvider(
   doc,
 );
 
-/** Resolves once the provider has received the room's state. */
-const synced = (provider: WebsocketProvider) =>
-  new Promise<void>((resolve) => {
-    if (provider.synced) {
-      resolve();
-      return;
-    }
-    const onSync = (isSynced: boolean) => {
-      if (!isSynced) return;
-      provider.off("sync", onSync);
-      resolve();
-    };
-    provider.on("sync", onSync);
-  });
-
 export const useCounter = create<CounterState>()(
   homeostate(
     (set) => ({
@@ -39,10 +24,18 @@ export const useCounter = create<CounterState>()(
   ),
 );
 
-synced(provider).then(() => useCounter.homeostate.connect());
+function connectWhenSynced(synced: boolean) {
+  if (!synced) return;
+  provider.off("sync", connectWhenSynced);
+  useCounter.homeostate.connect();
+}
+
+provider.on("sync", connectWhenSynced);
+connectWhenSynced(provider.synced);
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
+    provider.off("sync", connectWhenSynced);
     useCounter.homeostate.disconnect();
     provider.destroy();
     doc.destroy();

@@ -10,6 +10,12 @@ button in the corner.
 pnpm playground:react   # http://localhost:5181, with the whiteboard and the WebSocket server
 ```
 
+## Try an offline merge
+
+Open the [Zustand todo demo](http://localhost:5181/todo/zustand) and expand
+**Try an offline merge**. The walkthrough opens a second tab so you can edit
+one todo in both stores and inspect the merged result.
+
 The todo demos share their room with the other playgrounds; the editor uses a room of its
 own. See the [playground README](../playground/README.md) for configuration, deployment and
 how the room is seeded.
