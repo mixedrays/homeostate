@@ -15,8 +15,8 @@ For each major in the range, the command:
 
 1. Picks the oldest or newest stable release on npm. When one peer constrains another, as
    `mobx-state-tree` does `mobx`, it picks the oldest or newest pair that fits, and leaves out
-   pairs of majors that don't. A major that no pair is left for fails the check.
-   React's types are always the newest of its major.
+   pairs of majors that don't. A major left without a pair fails the check. React's types are
+   always the newest of its major.
 2. Copies the package and the workspace packages it needs to a temporary folder, builds them
    there against the locked versions, as a release does, and then installs the picked ones. Your
    checkout and lockfile stay as they are.
@@ -44,8 +44,8 @@ The [Peer ranges workflow](../.github/workflows/peers.yml) runs both ends every 
 `develop`, so a new upstream release is tested within a week, and on demand. A PR that changes a
 package manifest or the check itself runs the minimum end only, since a new release of a peer can
 break the newest end of any PR. A new release of a peer's types or of a transitive dependency can
-still affect it. Other PRs test the locked versions only. GitHub starts the weekly
-and on-demand runs only once the workflow is on `main`.
+still affect it. Other PRs test the locked versions only. GitHub starts the weekly and on-demand
+runs only once the workflow is on `main`.
 
 ## Changing a range
 

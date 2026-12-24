@@ -29,8 +29,8 @@ const usage = `Usage: pnpm check:peers <package|all> <minimum|newest>
        pnpm check:peers <package> <peer>@<version>...`;
 
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
-const manifestOf = (folder, root = ".") =>
-  readJson(join(root, "packages", folder, "package.json"));
+const manifestOf = (folder) =>
+  readJson(join("packages", folder, "package.json"));
 
 const pins = (versions) =>
   Object.entries(versions)
@@ -83,14 +83,14 @@ const majorOf = ({ version }) =>
   semver.major(version) || `0.${semver.minor(version)}`;
 
 /**
- * One set of versions for every combination of the majors `peers` accepts, at `end` of each. A
- * peer that itself constrains another, as mobx-state-tree does mobx, is chosen first, and a
- * combination it rules out is left out. Throws if that leaves out a major altogether.
+ * One set of versions for every combination of the majors `peers` accepts, at `end` of each.
+ * Leaves out a combination that a peer rules out, and throws if a major is in none.
  */
 const resolutions = async (peers, end) => {
   const latest = {};
   for (const name of Object.keys(peers))
     latest[name] = (await releases(name)).at(-1);
+  // A peer that constrains another, as mobx-state-tree does mobx, is chosen first.
   const names = Object.keys(peers).sort((a, b) =>
     latest[a].peerDependencies?.[b]
       ? -1
@@ -229,10 +229,10 @@ const verifyImports = (folder, versions, copy) => {
 };
 
 let child;
-let interrupted;
+let interrupted = false;
 for (const signal of ["SIGINT", "SIGTERM"])
   process.on(signal, () => {
-    interrupted = signal;
+    interrupted = true;
     if (child?.exitCode === null) process.kill(-child.pid, signal);
   });
 
@@ -254,7 +254,6 @@ const pnpm = (args, cwd, output = "inherit") =>
     });
   });
 
-/** Runs every check and returns whether all passed. */
 const check = async (folder, versions, keepOnFailure) => {
   console.log(`\n=== ${folder} ${pins(versions)}`);
   const copy = copyWorkspace(folder);
@@ -325,7 +324,7 @@ const pinnedVersions = () =>
   );
 
 const unresolved = [];
-const results = [];
+const runs = [];
 for (const folder of folders) {
   let sets;
   try {
@@ -340,16 +339,16 @@ for (const folder of folders) {
     const start = Date.now();
     const passed = await check(folder, versions, pinned);
     const seconds = Math.round((Date.now() - start) / 1000);
-    results.push({ folder, versions, passed, seconds });
+    runs.push({ folder, versions, passed, seconds });
   }
 }
 
 console.log("\nTo repeat one of these runs:");
-for (const { folder, versions, passed, seconds } of results)
+for (const { folder, versions, passed, seconds } of runs)
   console.log(
     `${passed ? "ok  " : "FAIL"} ${`${seconds}s`.padStart(4)}  pnpm check:peers ${folder} ${pins(versions)}`,
   );
 if (unresolved.length > 0)
   console.log(`\nNo versions to test:\n${unresolved.join("\n")}`);
-if (unresolved.length > 0 || results.some(({ passed }) => !passed))
+if (unresolved.length > 0 || runs.some(({ passed }) => !passed))
   process.exit(1);
