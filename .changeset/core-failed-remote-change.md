@@ -5,11 +5,15 @@
 A remote change that fails to reach the store is no longer reverted for every peer. After
 `backend.read` or the adapter's `setState` threw, the next store notification wrote the store's old
 state over the peer's change and cleared the failure, even when only a local key had changed. The
-engine now reads and applies the remote change again before the next local or remote change, merged
-with what the store changed since. While the retry fails too, it writes nothing and
-`getStatus().failure` stands, so a store that keeps rejecting the room's state sends no changes
-until it takes the merged state. A slice that returns to a `scopeAdapter` is merged with what peers
-wrote meanwhile instead of overwriting the room.
+engine now reads and applies the remote change again before the next local or remote change and in
+`disconnect()`, merged with what the store changed since. A slice that returns to a `scopeAdapter`
+is merged with what peers wrote meanwhile instead of overwriting the room.
+
+While the retry fails too, the engine writes nothing and `getStatus().failure` stands, so a store
+that keeps rejecting the room's state sends no changes until it takes the merged state. The error is
+reported again when a synced key changes. With an adapter that sets `batchWrites` and without
+`onError`, it is then thrown from the microtask, as an uncaught error, where the write succeeded
+before. Pass `onError` with such an adapter.
 
 A local change merged with a remote one is now also written when the merge adds only keys the store
 cannot hold. Before, a store that kept its state object then, such as a MobX-State-Tree node, was

@@ -82,11 +82,16 @@ export const createSyncScheduler = ({
       queueMicrotask(flush);
     },
 
-    /** Finish both changes before disconnecting. Old flushes must do nothing on reconnect. */
-    finish: (): void => {
+    /**
+     * Finish both changes before disconnecting, and a missed remote change, which `missedRemote`
+     * tells of, with what it keeps the store from sending. Old flushes must do nothing on reconnect.
+     */
+    finish: (missedRemote: boolean): void => {
       scheduledFlush = null;
       try {
-        guarded(queuedWrite === null ? runPendingApply : runWrite);
+        guarded(
+          queuedWrite === null && !missedRemote ? runPendingApply : runWrite,
+        );
       } finally {
         queuedWrite = null;
       }

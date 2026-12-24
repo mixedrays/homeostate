@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSyncEngine, type SyncEngineConfig } from "../index.js";
+import {
+  createSyncEngine,
+  type SyncEngineConfig,
+  type SyncEvent,
+  WriteLoopError,
+} from "../index.js";
 import { createMemoryBackend, type MemoryBackend } from "../testing.js";
 import { createTestStore, type TestStore } from "./helpers.js";
 
@@ -26,9 +31,12 @@ const failSetState: FailNext = (_backend, store, error) => {
   });
 };
 
-/** Connects a store that keeps `draft` local to a memory backend holding the rest. */
+/**
+ * Connects a store that keeps `draft` local to a memory backend holding the rest. `onError` is a
+ * spy unless `config` holds one, `undefined` included.
+ */
 const setup = (
-  config: Pick<SyncEngineConfig<Doc>, "schedule"> = {},
+  config: Pick<SyncEngineConfig<Doc>, "schedule" | "onError"> = {},
   batchWrites = false,
 ) => {
   const backend = createMemoryBackend();
@@ -250,6 +258,22 @@ describe.each([
     expect(store.getState()).toEqual({ ...both, draft: "" });
   });
 
+  it("is retried by disconnect() to send a local change whose retry failed", () => {
+    const { backend, store, engine } = setup();
+    failNext(backend, store, new Error("first"));
+    failNext(backend, store, new Error("second"));
+    backend.receive({ title: "new", tags: ["a"] });
+    store.update((s) => ({ ...s, tags: ["a", "local"] }));
+
+    engine.disconnect();
+    engine.connect();
+
+    const both = { title: "new", tags: ["a", "local"] };
+    expect(backend.read()).toEqual(both);
+    expect(store.getState()).toEqual({ ...both, draft: "" });
+    expect(engine.getStatus().failure).toBeNull();
+  });
+
   it("leaves nothing to merge after a reconnect", () => {
     const { backend, store, engine } = setup();
     failNext(backend, store, new Error("once"));
@@ -291,6 +315,61 @@ describe.each([
     expect(backend.read()).toEqual(both);
     expect(store.getState()).toEqual({ ...both, draft: "" });
     expect(engine.getStatus().failure).toBeNull();
+  });
+
+  it("is merged with the next local change when its error made the local write throw", () => {
+    const { backend, store } = setup({ onError: undefined });
+    const { write } = backend;
+    backend.write = (next) => {
+      backend.write = write;
+      write(next);
+      failNext(backend, store, new Error("once"));
+      backend.receive({ ...next, title: "new" });
+    };
+    expect(() => store.update((s) => ({ ...s, tags: ["a", "local"] }))).toThrow(
+      "once",
+    );
+
+    store.update((s) => ({ ...s, tags: ["a", "local", "later"] }));
+
+    const both = { title: "new", tags: ["a", "local", "later"] };
+    expect(backend.read()).toEqual(both);
+    expect(store.getState()).toEqual({ ...both, draft: "" });
+  });
+
+  it("lets the store remove a key it added by a local write the change arrived during", () => {
+    const { backend, store } = setup();
+    const { write } = backend;
+    backend.write = (next) => {
+      backend.write = write;
+      write(next);
+      failNext(backend, store, new Error("once"));
+      backend.receive({ ...next, title: "new" });
+    };
+    store.update((s) => ({ ...s, own: 1 }));
+
+    store.update(({ title, tags, draft }) => ({ title, tags, draft }));
+
+    expect(backend.read()).toEqual({ title: "new", tags: ["a"] });
+    expect(store.getState()).not.toHaveProperty("own");
+  });
+
+  it("does not count what the store changed in the apply it arrived during as a local change", () => {
+    const { backend, store } = setup();
+    const { setState } = store.adapter;
+    store.adapter.setState = (next) =>
+      setState({ ...next, title: next.title.trim() });
+    const unsubscribe = store.adapter.subscribe(() => {
+      unsubscribe();
+      failNext(backend, store, new Error("once"));
+      backend.receive({ title: " new ", tags: ["b"] });
+    });
+    backend.receive({ title: " new ", tags: ["a"] });
+
+    backend.receive({ title: "newer", tags: ["b"] });
+
+    expect(backend.read()).toEqual({ title: "newer", tags: ["b"] });
+    expect(store.getState().title).toBe("newer");
   });
 
   it("is not written over by the apply it arrived during", () => {
@@ -357,6 +436,22 @@ describe("a setState that threw after changing the store", () => {
     expect(store.getState()).toEqual({ ...both, draft: "" });
   });
 
+  it("lets the store remove a list item it took", async () => {
+    const { backend, store } = setup({}, true);
+    store.update((s) => ({ ...s, tags: ["local", "a"] }));
+    await Promise.resolve();
+    store.update((s) => ({ ...s, tags: ["a"] }));
+    throwInSubscriber(store, "new");
+    backend.receive({ title: "new", tags: ["remote", "local", "a"] });
+    expect(store.getState().tags).toEqual(["remote", "a"]);
+
+    store.update((s) => ({ ...s, tags: ["a"] }));
+    await Promise.resolve();
+
+    expect(backend.read()).toEqual({ title: "new", tags: ["a"] });
+    expect(store.getState().tags).toEqual(["a"]);
+  });
+
   it("lets the store remove a key it took", () => {
     const { backend, store } = setup();
     throwInSubscriber(store, "new");
@@ -388,4 +483,301 @@ describe("a setState that threw after changing the store", () => {
     expect(store.getState().title).toBe("newer");
     expect(backend.read()).toEqual({ title: "newer", tags: ["a"] });
   });
+});
+
+describe("after a failed write", () => {
+  const failWrite = (backend: MemoryBackend) => {
+    vi.spyOn(backend, "write").mockImplementationOnce(() => {
+      throw new Error("write");
+    });
+  };
+
+  it("merges a local change made after a setState that threw", () => {
+    const { backend, store } = setup();
+    failWrite(backend);
+    store.update((s) => ({ ...s, title: "unsent" }));
+    failSetState(backend, store, new Error("once"));
+    backend.receive({ title: "new", tags: ["a"] });
+
+    store.update((s) => ({ ...s, tags: ["a", "local"] }));
+
+    const both = { title: "new", tags: ["a", "local"] };
+    expect(backend.read()).toEqual(both);
+    expect(store.getState()).toEqual({ ...both, draft: "" });
+  });
+
+  it("removes the key whose removal it lost with the next local change", () => {
+    const { backend, store } = setup();
+    store.update((s) => ({ ...s, own: 1 }));
+    failWrite(backend);
+    store.update(({ title, tags, draft }) => ({ title, tags, draft }));
+    expect(backend.read()).toHaveProperty("own");
+
+    store.update((s) => ({ ...s, title: "local" }));
+
+    expect(backend.read()).toEqual({ title: "local", tags: ["a"] });
+  });
+});
+
+describe("a store that keeps rejecting a remote change", () => {
+  /** Connects a store that throws while given a `title` that is not a string. */
+  const rejecting = ({
+    batchWrites = false,
+    onError = () => {},
+  }: {
+    batchWrites?: boolean;
+    onError?: (error: unknown, store: TestStore<Doc>) => void;
+  } = {}) => {
+    const backend = createMemoryBackend();
+    const store = createTestStore(initial());
+    const { setState } = store.adapter;
+    store.adapter.setState = (next) => {
+      if (typeof next.title !== "string") throw new Error("invalid title");
+      setState(next);
+    };
+    store.adapter.batchWrites = batchWrites;
+    const reported = vi.fn((error: unknown) => {
+      // A regression fails here rather than looping forever.
+      if (reported.mock.calls.length < 10) onError(error, store);
+    });
+    const engine = createSyncEngine({
+      backend,
+      adapter: store.adapter,
+      omit: ["draft"],
+      onError: reported,
+    });
+    engine.connect();
+    return { backend, store, engine, reported };
+  };
+
+  /** What an app may do with a failure: record it in the store, at once or later. */
+  const recorders: [
+    name: string,
+    record: (error: unknown, store: TestStore<Doc>) => void,
+  ][] = [
+    [
+      "a local key",
+      (error, store) => store.update((s) => ({ ...s, draft: String(error) })),
+    ],
+    [
+      "a local key later",
+      (error, store) =>
+        void Promise.resolve().then(() =>
+          store.update((s) => ({ ...s, draft: String(error) })),
+        ),
+    ],
+    [
+      "a synced key",
+      (error, store) =>
+        store.update((s) => ({ ...s, tags: [...s.tags, String(error)] })),
+    ],
+  ];
+
+  describe.each([
+    ["written at once", false],
+    ["batched", true],
+  ])("with writes %s", (_name, batchWrites) => {
+    it.each(recorders)(
+      "is reported once when onError records it in %s",
+      async (_key, onError) => {
+        const { backend, engine, reported } = rejecting({
+          batchWrites,
+          onError,
+        });
+
+        backend.receive({ title: 5, tags: ["a"] });
+        await new Promise((resolve) => setTimeout(resolve));
+
+        expect(reported).toHaveBeenCalledTimes(1);
+        expect(engine.getStatus().failure?.source).toBe("store");
+        expect(backend.read()).toEqual({ title: 5, tags: ["a"] });
+      },
+    );
+
+    it.each(recorders)(
+      "is sent as one error when a listener records it in %s",
+      async (_key, recordIn) => {
+        const { backend, store, engine } = rejecting({ batchWrites });
+        let errors = 0;
+        engine.subscribe((event) => {
+          if (event === "error" && ++errors < 10)
+            recordIn(engine.getStatus().failure?.error, store);
+        });
+
+        backend.receive({ title: 5, tags: ["a"] });
+        await new Promise((resolve) => setTimeout(resolve));
+
+        expect(errors).toBe(1);
+      },
+    );
+  });
+
+  it("is reported again for a change to a synced key only", () => {
+    const { backend, store, reported } = rejecting();
+    backend.receive({ title: 5, tags: ["a"] });
+
+    store.update((s) => ({ ...s, draft: "x" }));
+    expect(reported).toHaveBeenCalledTimes(1);
+
+    store.update((s) => ({ ...s, tags: ["a", "local"] }));
+    expect(reported).toHaveBeenCalledTimes(2);
+
+    store.update((s) => ({ ...s, draft: "xy" }));
+    expect(reported).toHaveBeenCalledTimes(2);
+    expect(backend.read()).toEqual({ title: 5, tags: ["a"] });
+  });
+
+  it("is reported once more when the retry of a failed read fails", () => {
+    const { backend, store, reported } = rejecting({
+      onError: (_error, store) => {
+        store.update((s) => ({ ...s, tags: [...s.tags, "one"] }));
+        store.update((s) => ({ ...s, tags: [...s.tags, "two"] }));
+      },
+    });
+    failRead(backend, store, new Error("read"));
+
+    backend.receive({ title: 5, tags: ["a"] });
+
+    expect(reported.mock.calls.map(([error]) => String(error))).toEqual([
+      "Error: read",
+      "Error: invalid title",
+    ]);
+  });
+
+  it("takes a value onError sets to repair it, at once", () => {
+    const { backend, engine, reported } = rejecting({
+      onError: (_error, store) =>
+        store.update((s) => ({ ...s, title: "repaired" })),
+    });
+
+    backend.receive({ title: 5, tags: ["remote"] });
+
+    expect(reported).toHaveBeenCalledTimes(1);
+    expect(backend.read()).toEqual({ title: "repaired", tags: ["remote"] });
+    expect(engine.getStatus().failure).toBeNull();
+  });
+
+  it("can be disconnected from onError", () => {
+    const disconnect = vi.fn(() => engine.disconnect());
+    const { backend, store, engine, reported } = rejecting({
+      batchWrites: true,
+      onError: disconnect,
+    });
+    const events: SyncEvent[] = [];
+    engine.subscribe((event) => events.push(event));
+    store.update((s) => ({ ...s, tags: ["a", "local"] }));
+
+    backend.receive({ title: 5, tags: ["a"] });
+
+    expect(reported).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(["error", "disconnect"]);
+    expect(engine.getStatus().connected).toBe(false);
+  });
+
+  it("disconnects without reporting it again", () => {
+    const { backend, store, engine, reported } = rejecting();
+    backend.receive({ title: 5, tags: ["a"] });
+    store.update((s) => ({ ...s, tags: ["a", "local"] }));
+    reported.mockClear();
+
+    engine.disconnect();
+
+    expect(reported).not.toHaveBeenCalled();
+    expect(backend.read()).toEqual({ title: 5, tags: ["a"] });
+  });
+});
+
+describe("a store that differs from the backend without a local change", () => {
+  describe.each([
+    ["while connected", { title: "old", tags: ["a"] }],
+    ["on connect", { title: 4, tags: ["a"] }],
+  ])("after it ignored a remote change %s", (_when, held) => {
+    const ignoring = (revision?: () => undefined) => {
+      const backend = createMemoryBackend(held);
+      const store = createTestStore(initial());
+      const { setState } = store.adapter;
+      store.adapter.setState = (next) => {
+        if (typeof next.title === "string") setState(next);
+      };
+      const engine = createSyncEngine({
+        backend: revision ? { ...backend, revision } : backend,
+        adapter: store.adapter,
+        omit: ["draft"],
+        onError: () => {},
+      });
+      engine.connect();
+      if (held.title === "old") backend.receive({ title: 5, tags: ["a"] });
+      return { backend, store, engine };
+    };
+
+    it("does not send what it kept when a later one fails", () => {
+      const { backend, store, engine } = ignoring();
+      failRead(backend, store, new Error("once"));
+      backend.receive({ title: 6, tags: ["a"] });
+
+      backend.receive({ title: "peer", tags: ["b"] });
+
+      const peer = { title: "peer", tags: ["b"] };
+      expect(backend.read()).toEqual(peer);
+      expect(store.getState()).toEqual({ ...peer, draft: "" });
+      expect(engine.getStatus().failure).toBeNull();
+    });
+
+    it("sends a local change made after a later one failed", () => {
+      const { backend, store } = ignoring();
+      failRead(backend, store, new Error("once"));
+      backend.receive({ title: "peer", tags: ["a"] });
+
+      store.update((s) => ({ ...s, tags: ["a", "local"] }));
+
+      const both = { title: "peer", tags: ["a", "local"] };
+      expect(backend.read()).toEqual(both);
+      expect(store.getState()).toEqual({ ...both, draft: "" });
+    });
+
+    it("writes the next local change as it is when the revision cannot tell", () => {
+      const { backend, store } = ignoring(() => undefined);
+
+      store.update((s) => ({ ...s, tags: ["a", "local"] }));
+
+      expect(backend.read()).toEqual({ title: "old", tags: ["a", "local"] });
+    });
+  });
+
+  it.each([
+    ["changes", (next: Doc): Doc => ({ ...next, title: "own" })],
+    ["adds", (next: Doc) => ({ ...next, own: 1 })],
+    [
+      "changes, beside one it still writes back",
+      (next: Doc): Doc => ({
+        ...next,
+        title: "own",
+        tags: next.tags.map((tag) => tag.trim()),
+      }),
+    ],
+  ])(
+    "does not send a value of a stopped write loop that it %s",
+    (_what, prepare) => {
+      const backend = createMemoryBackend();
+      const store = createTestStore(initial(), prepare);
+      const engine = createSyncEngine({
+        backend,
+        adapter: store.adapter,
+        omit: ["draft"],
+        onError: () => {},
+      });
+      engine.connect();
+      for (let i = 0; i < 10; i++)
+        backend.receive({ title: "peer", tags: ["a"] });
+      backend.receive({ title: "peer", tags: [" b "] });
+      expect(engine.getStatus().failure?.error).toBeInstanceOf(WriteLoopError);
+      failRead(backend, store, new Error("once"));
+      backend.receive({ title: "peer", tags: ["c"] });
+
+      backend.receive({ title: "peer", tags: ["d"] });
+
+      expect(backend.read()).toEqual({ title: "peer", tags: ["d"] });
+      expect(engine.getStatus().failure?.error).toBeInstanceOf(WriteLoopError);
+    },
+  );
 });

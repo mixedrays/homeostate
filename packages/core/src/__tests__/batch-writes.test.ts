@@ -367,6 +367,36 @@ describe("an adapter with batchWrites", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("throws a rejected remote change's error from the microtask only after a synced key changed", () => {
+    const queued: (() => void)[] = [];
+    vi.stubGlobal("queueMicrotask", (flush: () => void) => {
+      queued.push(flush);
+    });
+    try {
+      const { backend, store } = setup(threeTodos(), { omit: ["searchTerm"] });
+      const rejected = new Error("rejected");
+      vi.spyOn(store.adapter, "setState").mockImplementation(() => {
+        throw rejected;
+      });
+      const remote = toggleTodo(threeTodos(), "1");
+      expect(() => backend.receive(remote)).toThrow(rejected);
+
+      store.mutate((s) => setSearchTerm(s, "local"));
+      store.mutate((s) => toggleTodo(s, "2"));
+
+      expect(queued).toHaveLength(1);
+      expect(() => queued[0]()).toThrow(rejected);
+
+      store.mutate((s) => setSearchTerm(s, "again"));
+
+      expect(queued).toHaveLength(2);
+      expect(() => queued[1]()).not.toThrow();
+      expect(backend.read()).toEqual(remote);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("an adapter without batchWrites", () => {

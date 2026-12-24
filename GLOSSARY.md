@@ -151,12 +151,12 @@ The `SyncStatus` that `getStatus()` returns: whether the sync engine is connecte
 _Avoid_: Connection status, sync state
 
 **Sync failure**:
-The `SyncFailure` a sync status holds: what went wrong in the sync engine, and its source, until the engine recovers. The next local change, apply or connect the engine completes clears it, unless that apply stops a write loop, and `disconnect()` keeps it.
+The `SyncFailure` a sync status holds: what went wrong in the sync engine, and its source, until the engine recovers. The next local change, apply or connect the engine completes clears it, unless that apply stops a write loop or a remote change failed to reach the store during the same work, and `disconnect()` keeps it.
 A sync failure records an error; it does not replace `onError` or stop the error propagating.
 _Avoid_: Sync error, last error
 
 **Pending apply**:
-Remote changes the CRDT backend holds and the sync engine has not applied to the store yet: those its `schedule` option defers to the next flush, which applies them all with one read of the backend, and those another listener of the document hears of before the engine. A local change made meanwhile runs the apply first, which merges that change with the remote changes against what the backend held before them, and writes the result. The next local or remote change retries a remote change whose read or apply threw in the same way.
+Remote changes the CRDT backend holds and the sync engine has not applied to the store yet: those its `schedule` option defers to the next flush, which applies them all with one read of the backend, and those another listener of the document hears of before the engine. A local change made meanwhile runs the apply first, which merges that change with the remote changes against what the backend held before them, and writes the result. The next local or remote change, or `disconnect()`, retries a remote change whose read or apply threw in the same way.
 _Avoid_: Queued update, batch
 
 **Batched write**:

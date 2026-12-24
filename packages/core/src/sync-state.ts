@@ -32,8 +32,9 @@ export const createSyncState = ({
   let lastSynced: JsonObject | undefined;
   let lastRevision: unknown;
   /**
-   * What the backend held when the store last agreed with it: what the store changed from it is a
-   * local change. Unlike `lastSynced`, it outlives a remote change that failed to reach the store.
+   * What local changes are told from: what the backend held when the store last agreed with it, but
+   * with what the store keeps although the backend differs, such as after it ignored a change.
+   * Unlike `lastSynced`, it outlives a remote change that failed to reach the store.
    */
   let agreed: JsonObject | undefined;
   /** Whether the store lacks a remote change, since reading or applying it threw. */
@@ -44,11 +45,6 @@ export const createSyncState = ({
 
   const unchanged = (current: unknown): boolean =>
     current !== undefined && current === lastRevision;
-
-  const recordSynced = (state: JsonObject, current: unknown): void => {
-    lastSynced = agreed = state;
-    lastRevision = current;
-  };
 
   const recordHeldKeys = (state: JsonObject): void => {
     heldKeys = new Set(Object.keys(state));
@@ -74,6 +70,7 @@ export const createSyncState = ({
     synced: JsonObject,
     removed: string[],
     previous: JsonObject | undefined,
+    store = synced,
   ): void => {
     const held = { ...(previous ?? read()) };
     for (const key of removed) delete held[key];
@@ -82,7 +79,7 @@ export const createSyncState = ({
     const keysBefore = heldKeys;
     lastSynced = undefined;
     // Recorded first, since a remote change that arrives during the write builds on it.
-    agreed = next;
+    agreed = store === synced ? next : { ...next, ...store };
     recordHeldKeys(synced);
     try {
       write(next, previous);
@@ -95,12 +92,12 @@ export const createSyncState = ({
     }
     // A remote change applied during the write has already recorded what it read.
     if (remoteReads !== reads) return;
-    recordSynced(next, revision());
+    lastSynced = next;
+    lastRevision = revision();
   };
 
   const invalidate = (): void => {
     lastSynced = agreed = undefined;
-    missedRemote = false;
   };
 
   return {
@@ -121,7 +118,8 @@ export const createSyncState = ({
       const held = read();
       const next = seed(held);
       if (next !== held) write(next, held);
-      recordSynced(next, revision());
+      lastSynced = agreed = next;
+      lastRevision = revision();
       return next;
     },
 
@@ -137,12 +135,17 @@ export const createSyncState = ({
           return pending ? readRemote(true) : undefined;
         if (unchanged(revision())) return undefined;
       }
+      const known = missedRemote ? agreed : lastSynced;
       const change = readRemote(true);
-      if (change.agreed === undefined || !jsonEqual(change.held, change.agreed))
-        return change;
+      if (known === undefined || !jsonEqual(change.held, known)) return change;
       // Keep the objects the store already shares with the backend.
-      lastSynced = agreed = change.agreed;
+      lastSynced = agreed = known;
       return undefined;
+    },
+
+    /** Tell local changes from `base` from now on. */
+    recordAgreed: (base: JsonObject): void => {
+      agreed = base;
     },
 
     /**
@@ -174,13 +177,19 @@ export const createSyncState = ({
       else writeSynced(synced, removed, lastSynced);
     },
 
-    writeBack: (synced: JsonObject, removed: string[]): void => {
+    /** `store` is the store's synced state, which may differ from `synced`, what to write of it. */
+    writeBack: (
+      synced: JsonObject,
+      removed: string[],
+      store: JsonObject,
+    ): void => {
       // A store listener may have edited the document during the apply. When in doubt, read
       // again and let the backend diff against its document.
       writeSynced(
         synced,
         removed,
         unchanged(revision()) ? lastSynced : undefined,
+        store,
       );
     },
 
