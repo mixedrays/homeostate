@@ -15,7 +15,8 @@ For each major in the range, the command:
 
 1. Picks the oldest or newest stable release on npm. When one peer constrains another, as
    `mobx-state-tree` does `mobx`, it picks the oldest or newest pair that fits, and leaves out
-   pairs of majors that don't.
+   pairs of majors that don't. A major that no pair is left for fails the check.
+   React's types are always the newest of its major.
 2. Copies the package and the workspace packages it needs to a temporary folder, builds them
    there against the locked versions, as a release does, and then installs the picked ones. Your
    checkout and lockfile stay as they are.
@@ -25,7 +26,8 @@ For each major in the range, the command:
    [`check-packages.mjs`](../scripts/check-packages.mjs) on the packed packages.
 
 Tests that need a dev dependency which doesn't fit the picked versions are skipped, and the output
-names them: Redux Toolkit 2 doesn't run on Redux 4, so only `plain-redux.test.ts` does.
+names them. The locked Redux Toolkit needs Redux 5.0.1, so on Redux 4 and on 5.0.0 only the tests of
+`store-redux` that use plain Redux run.
 
 The output ends with one command per run that repeats it with the same versions:
 
@@ -40,8 +42,10 @@ prints its path, so you can debug there.
 
 The [Peer ranges workflow](../.github/workflows/peers.yml) runs both ends every Monday on
 `develop`, so a new upstream release is tested within a week, and on demand. A PR that changes a
-package manifest or the check itself runs the minimum end only, since a new upstream release can
-break the newest end of any PR. Other PRs test the locked versions only.
+package manifest or the check itself runs the minimum end only, since a new release of a peer can
+break the newest end of any PR. A new release of a peer's types or of a transitive dependency can
+still affect it. Other PRs test the locked versions only. GitHub starts the weekly
+and on-demand runs only once the workflow is on `main`.
 
 ## Changing a range
 

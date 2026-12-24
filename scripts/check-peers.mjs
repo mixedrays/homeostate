@@ -1,6 +1,6 @@
 // Checks a published package against the oldest or newest versions its peer ranges accept.
 // See contributing/peer-ranges.md.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -12,10 +12,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import assert from "node:assert/strict";
 import semver from "semver";
 
-/** Dev dependencies the tests need at a version that fits the peer's. */
+/**
+ * Dev dependencies the tests need at a version that fits the peer: the newest of the same major,
+ * at either end, as the first `@types/react` of a major lacks types the packages use.
+ */
 const companions = {
   react: ["react-dom", "@types/react", "@types/react-dom"],
   "@angular/core": ["@angular/compiler"],
@@ -33,22 +37,30 @@ const pins = (versions) =>
     .map(([name, version]) => `${name}@${version}`)
     .join(" ");
 
-const registry = new Map();
-/** The stable versions of `name` on npm, oldest first, each with its manifest. */
-const releases = async (name) => {
-  if (!registry.has(name)) {
+const fetchVersions = async (name, attempts = 3) => {
+  try {
     const response = await fetch(`https://registry.npmjs.org/${name}`, {
       headers: { accept: "application/vnd.npm.install-v1+json" },
     });
     assert(response.ok, `npm answered ${response.status} for ${name}`);
-    const { versions } = await response.json();
+    return (await response.json()).versions;
+  } catch (error) {
+    if (attempts === 1) throw error;
+    await setTimeout(2000);
+    return fetchVersions(name, attempts - 1);
+  }
+};
+
+const registry = new Map();
+/** The stable versions of `name` on npm, oldest first, each with its manifest. */
+const releases = async (name) => {
+  if (!registry.has(name))
     registry.set(
       name,
-      Object.values(versions)
+      Object.values(await fetchVersions(name))
         .filter(({ version }) => semver.prerelease(version) === null)
         .sort((a, b) => semver.compare(a.version, b.version)),
     );
-  }
   return registry.get(name);
 };
 
@@ -64,15 +76,16 @@ const compatible = (a, b) =>
     const range =
       from.peerDependencies?.[to.name] ?? from.dependencies?.[to.name];
     return range === undefined || semver.satisfies(to.version, range);
-  }) &&
-  // DefinitelyTyped packages share the major version of the package they describe.
-  (a.name !== `@types/${b.name}` ||
-    semver.major(a.version) === semver.major(b.version));
+  });
+
+/** The major version of a release, or its minor version before 1.0, which may break as much. */
+const majorOf = ({ version }) =>
+  semver.major(version) || `0.${semver.minor(version)}`;
 
 /**
  * One set of versions for every combination of the majors `peers` accepts, at `end` of each. A
  * peer that itself constrains another, as mobx-state-tree does mobx, is chosen first, and a
- * combination it rules out is left out.
+ * combination it rules out is left out. Throws if that leaves out a major altogether.
  */
 const resolutions = async (peers, end) => {
   const latest = {};
@@ -86,33 +99,51 @@ const resolutions = async (peers, end) => {
         : 0,
   );
   let sets = [[]];
+  const majors = [];
   for (const name of names) {
-    const next = [];
-    for (const branch of peers[name].split("||")) {
-      const matching = (await releases(name)).filter(({ version }) =>
-        semver.satisfies(version, branch),
+    const all = await releases(name);
+    for (const part of peers[name].split("||"))
+      assert(
+        all.some(({ version }) => semver.satisfies(version, part)),
+        `No release of ${name} matches ${part.trim()}`,
       );
-      const found = sets.flatMap((set) => {
-        const usable = matching.filter((release) =>
-          set.every((other) => compatible(release, other)),
-        );
-        const release = usable.at(end === "minimum" ? 0 : -1);
+    const byMajor = Map.groupBy(
+      all.filter(({ version }) => semver.satisfies(version, peers[name])),
+      majorOf,
+    );
+    majors.push(...[...byMajor.keys()].map((major) => ({ name, major })));
+    sets = [...byMajor.values()].flatMap((candidates) =>
+      sets.flatMap((set) => {
+        const release = candidates
+          .filter((candidate) =>
+            set.every((other) => compatible(candidate, other)),
+          )
+          .at(end === "minimum" ? 0 : -1);
         return release ? [[...set, release]] : [];
-      });
-      assert(found.length, `No usable version for ${name}@${branch.trim()}`);
-      next.push(...found);
-    }
-    sets = next;
+      }),
+    );
   }
+  for (const { name, major } of majors)
+    assert(
+      sets.some((set) =>
+        set.some(
+          (release) => release.name === name && majorOf(release) === major,
+        ),
+      ),
+      `No version of the other peers fits ${name} ${major}`,
+    );
   for (const set of sets)
-    for (const name of names.flatMap((peer) => companions[peer] ?? [])) {
-      if (set.some((release) => release.name === name)) continue;
-      const release = (await releases(name)).findLast((candidate) =>
-        set.every((other) => compatible(candidate, other)),
-      );
-      assert(release, `No version of ${name} fits ${pins(toVersions(set))}`);
-      set.push(release);
-    }
+    for (const peer of set.filter(({ name }) => companions[name]))
+      for (const name of companions[peer.name]) {
+        if (set.some((release) => release.name === name)) continue;
+        const release = (await releases(name)).findLast(
+          (candidate) =>
+            majorOf(candidate) === majorOf(peer) &&
+            set.every((other) => compatible(candidate, other)),
+        );
+        assert(release, `No version of ${name} fits ${pins(toVersions(set))}`);
+        set.push(release);
+      }
   return sets.map(toVersions);
 };
 
@@ -197,45 +228,75 @@ const verifyImports = (folder, versions, copy) => {
   }
 };
 
+let child;
+let interrupted;
+for (const signal of ["SIGINT", "SIGTERM"])
+  process.on(signal, () => {
+    interrupted = signal;
+    if (child?.exitCode === null) process.kill(-child.pid, signal);
+  });
+
+/** Runs pnpm in a process group of its own, so that an interrupt stops all of it. */
+const pnpm = (args, cwd, output = "inherit") =>
+  new Promise((resolve, reject) => {
+    child = spawn("pnpm", args, {
+      cwd,
+      detached: true,
+      stdio: ["ignore", output, output],
+    });
+    let text = "";
+    child.stdout?.on("data", (chunk) => (text += chunk));
+    child.stderr?.on("data", (chunk) => (text += chunk));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0 && !interrupted) resolve();
+      else reject(new Error(`${text}Command failed: pnpm ${args.join(" ")}`));
+    });
+  });
+
 /** Runs every check and returns whether all passed. */
-const check = (folder, versions, keepOnFailure) => {
+const check = async (folder, versions, keepOnFailure) => {
   console.log(`\n=== ${folder} ${pins(versions)}`);
   const copy = copyWorkspace(folder);
-  const pnpm = (args, stdio = "inherit") =>
-    execFileSync("pnpm", args, { cwd: copy, stdio });
   let passed = true;
-  const step = (run) => {
+  const step = async (run) => {
+    if (interrupted) return;
     try {
-      run();
+      await run();
     } catch (error) {
       passed = false;
-      console.error(error.stdout?.toString() || error.message);
+      console.error(error.message);
     }
-    return passed;
   };
 
-  const ready = step(() => {
+  await step(async () => {
     // Published packages are built against the locked versions, not the consumer's.
-    pnpm(["install", "--frozen-lockfile"], "pipe");
-    pnpm(["--filter", "./packages/*", "run", "build"], "pipe");
+    await pnpm(["install", "--frozen-lockfile"], copy, "pipe");
+    await pnpm(["--filter", "./packages/*", "run", "build"], copy, "pipe");
     dropUnusableTests(folder, versions, copy);
     const manifest = readJson(join(copy, "package.json"));
     manifest.pnpm = { overrides: versions };
     writeFileSync(join(copy, "package.json"), JSON.stringify(manifest));
     // By default pnpm leaves the versions it replaces in node_modules/.pnpm.
-    pnpm(
+    await pnpm(
       ["install", "--no-frozen-lockfile", "--config.modules-cache-max-age=0"],
+      copy,
       "pipe",
     );
     verifyImports(folder, versions, copy);
   });
-  if (ready) {
-    step(() => pnpm(["exec", "vitest", "run", `packages/${folder}/`]));
-    step(() => pnpm(["exec", "tsc", "-p", "tsconfig.test.json"]));
-    step(() => pnpm(["exec", "node", "scripts/check-packages.mjs"]));
-  }
-  if (!passed && keepOnFailure) console.log(`Left in place: ${copy}`);
-  else rmSync(copy, { recursive: true, force: true });
+  if (passed)
+    for (const command of [
+      ["vitest", "run", `packages/${folder}/`],
+      ["tsc", "-p", "tsconfig.test.json"],
+      ["node", "scripts/check-packages.mjs"],
+    ])
+      await step(() => pnpm(["exec", ...command], copy));
+
+  if (!passed && keepOnFailure && !interrupted)
+    console.log(`Left in place: ${copy}`);
+  else rmSync(copy, { recursive: true, force: true, maxRetries: 5 });
+  if (interrupted) process.exit(1);
   return passed;
 };
 
@@ -255,21 +316,29 @@ if (
   process.exit(1);
 }
 
+const pinnedVersions = () =>
+  Object.fromEntries(
+    selection.map((pin) => {
+      const at = pin.lastIndexOf("@");
+      return [pin.slice(0, at), pin.slice(at + 1)];
+    }),
+  );
+
+const unresolved = [];
 const results = [];
 for (const folder of folders) {
-  const sets = pinned
-    ? [
-        Object.fromEntries(
-          selection.map((pin) => {
-            const at = pin.lastIndexOf("@");
-            return [pin.slice(0, at), pin.slice(at + 1)];
-          }),
-        ),
-      ]
-    : await resolutions(manifestOf(folder).peerDependencies, end);
+  let sets;
+  try {
+    sets = pinned
+      ? [pinnedVersions()]
+      : await resolutions(manifestOf(folder).peerDependencies, end);
+  } catch (error) {
+    unresolved.push(`FAIL  ${folder}: ${error.message}`);
+    continue;
+  }
   for (const versions of sets) {
     const start = Date.now();
-    const passed = check(folder, versions, pinned);
+    const passed = await check(folder, versions, pinned);
     const seconds = Math.round((Date.now() - start) / 1000);
     results.push({ folder, versions, passed, seconds });
   }
@@ -280,4 +349,7 @@ for (const { folder, versions, passed, seconds } of results)
   console.log(
     `${passed ? "ok  " : "FAIL"} ${`${seconds}s`.padStart(4)}  pnpm check:peers ${folder} ${pins(versions)}`,
   );
-if (results.some(({ passed }) => !passed)) process.exit(1);
+if (unresolved.length > 0)
+  console.log(`\nNo versions to test:\n${unresolved.join("\n")}`);
+if (unresolved.length > 0 || results.some(({ passed }) => !passed))
+  process.exit(1);

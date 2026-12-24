@@ -74,7 +74,7 @@ try {
     { cwd: consumer, stdio: "inherit" },
   );
   // --skipLibCheck also hides what our own declarations import but a dependency lacks.
-  const { stdout } = spawnSync(
+  const { error, signal, status, stdout, stderr } = spawnSync(
     "tsc",
     [
       ...["--noEmit", "--strict", "--target", "esnext"],
@@ -82,10 +82,17 @@ try {
     ],
     { cwd: consumer, encoding: "utf8" },
   );
-  const errors = stdout
-    .split("\n")
-    .filter((line) => line.startsWith("node_modules/@homeostate/"));
-  assert.equal(errors.join("\n"), "", "Packed declarations do not typecheck");
+  if (error) throw error;
+  const errors = stdout.split("\n").filter((line) => /: error TS/.test(line));
+  // Dependencies' own errors make tsc exit with 1 or 2. Anything else is a crash.
+  assert(
+    signal === null && status <= 2 && (status === 0 || errors.length > 0),
+    `tsc failed (${signal ?? status}):\n${stdout}${stderr}`,
+  );
+  const ours = errors.filter((line) =>
+    line.startsWith("node_modules/@homeostate/"),
+  );
+  assert.equal(ours.join("\n"), "", "Packed declarations do not typecheck");
   execFileSync(process.execPath, [fixture], {
     cwd: consumer,
     stdio: "inherit",
