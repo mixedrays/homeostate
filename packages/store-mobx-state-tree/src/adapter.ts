@@ -182,12 +182,17 @@ const listenToReorderedLists = <S extends JsonObjectInput>(
 };
 
 /**
- * Replaces each destroyed node that a failed apply of `next` left under `node`, whose snapshot
- * was `before`. With type checking disabled, MST destroys a model whose identifier or type changes
- * before it creates the new one. If that throws, the destroyed one stays in the tree, ignores local
- * changes, and makes the next apply to it throw. Creates the instance of every node it looks at.
+ * Repairs what a failed apply of `next` left under `node`, whose snapshot was `before`, and
+ * applying `before` does not, since the snapshot does not show it:
+ * - A destroyed node. With type checking disabled, MST destroys a model whose identifier or type
+ *   changes before it creates the new one. If that throws, the destroyed one stays in the tree,
+ *   ignores local changes, and makes the next apply to it throw.
+ * - A list item with a wrong path. MST gives each item it matches its new index before a later item
+ *   throws, and `destroy(item)` then removes the item at that index instead.
+ *
+ * Also creates the instance of every node it looks at, which runs the hooks of new ones.
  */
-const replaceDestroyedNodes = (
+const repairNodes = (
   node: IAnyStateTreeNode,
   before: object,
   next: unknown,
@@ -196,13 +201,14 @@ const replaceDestroyedNodes = (
   if (Array.isArray(before) && before.length !== (node as unknown[]).length)
     return;
   const applied = (isObject(next) ? next : {}) as Record<string, unknown>;
-  const kept = new Set(Object.values(applied));
+  let holdsNodes = false;
   for (const [key, value] of Object.entries(before)) {
-    if (!isObject(value) || kept.has(value)) continue;
+    if (!isObject(value) || applied[key] === value) continue;
     const child = childNode(node, key);
     if (child === undefined) continue;
+    holdsNodes = true;
     if (hasParent(child)) {
-      replaceDestroyedNodes(child, value, applied[key]);
+      repairNodes(child, value, applied[key]);
       continue;
     }
     const env: unknown = hasEnv(node) ? getEnv(node) : undefined;
@@ -211,6 +217,14 @@ const replaceDestroyedNodes = (
       path: `/${escapeJsonPath(key)}`,
       value: getChildType(node, key).create(value, env),
     });
+  }
+  if (!holdsNodes || !Array.isArray(before)) return;
+  // Without a patch listener, MST 7.4 and 8.0 skip an item that is the same, wrong path or not.
+  const stop = onPatch(node, () => {});
+  try {
+    applySnapshot(node, (node as unknown[]).slice());
+  } finally {
+    stop();
   }
 };
 
@@ -268,12 +282,13 @@ class MobxStateTreeAdapter<
 
   /** Undoes a failed apply of `state`, which kept every property MST assigned before the throw. */
   private restore(before: S, state: S): void {
-    // The second pass runs the hooks of the nodes the first one created again, by creating their
-    // instances, and undoes what those changed. Left for later, that would be a local change.
-    for (let pass = 0; pass < 2; pass++)
+    // The repair runs the hooks of the nodes that applying `before` created again, so that what
+    // they change is no local change later. The second pass undoes it, except in items without an
+    // identifier, which each apply creates again.
+    for (const last of [false, false, true])
       try {
-        replaceDestroyedNodes(this.node, before, state);
-        this.apply(before);
+        repairNodes(this.node, before, state);
+        if (!last) this.apply(before);
       } catch {
         // A hook may throw. The error to report is still the one of the apply.
       }

@@ -1,6 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { autorun, runInAction } from "mobx";
-import { getSnapshot, isAlive, onSnapshot, types } from "mobx-state-tree";
+import {
+  destroy,
+  getEnv,
+  getPath,
+  getSnapshot,
+  isAlive,
+  onSnapshot,
+  types,
+  type IAnyModelType,
+  type Instance,
+} from "mobx-state-tree";
 import { createSyncEngine } from "@homeostate/core";
 import { createMemoryBackend } from "@homeostate/core/testing";
 import {
@@ -152,6 +162,31 @@ describe.each(["development", "production"])(
       },
     );
 
+    it("lets destroy() remove the right item of a list after a failed reorder", () => {
+      const items = ["A", "B", "C"].map((id) => ({ id, v: "x" }));
+      const store = types
+        .model({ items: types.array(Item) })
+        .actions(() => ({
+          remove(item: Instance<typeof Item>) {
+            destroy(item);
+          },
+        }))
+        .create({ items });
+      const backend = createMemoryBackend({ items });
+      syncStateTree(store, { backend, onError: () => {} });
+      const [a, b, c] = items;
+
+      backend.receive({ items: [b, c, { id: "D", v: 5 }] });
+
+      expect(store.items.map((item) => getPath(item))).toEqual([
+        "/items/0",
+        "/items/1",
+        "/items/2",
+      ]);
+      store.remove(store.items[2]);
+      expect(getSnapshot(store.items)).toEqual([a, b]);
+    });
+
     it("shows no partly applied state to reactions, and keeps the nodes of unchanged items", () => {
       const { store, backend } = setup();
       const seen = vi.fn();
@@ -182,6 +217,22 @@ describe.each(["development", "production"])(
       expect(backend.read()).toEqual({ ...invalidTag, tag: "local" });
     });
 
+    it("reports it to every listener, also when one subscribes in that batch", () => {
+      const store = Root.create(initial);
+      const adapter = createMobxStateTreeAdapter(store);
+      const first = vi.fn();
+      const second = vi.fn();
+      adapter.subscribe(first);
+
+      runInAction(() => {
+        store.setB("local");
+        adapter.subscribe(second);
+        expect(() => adapter.setState(invalidTag as never)).toThrow();
+      });
+
+      expect(first).toHaveBeenCalledOnce();
+    });
+
     it("does not loop when two rooms one node syncs with both hold one", () => {
       const consoleError = vi
         .spyOn(console, "error")
@@ -204,43 +255,71 @@ describe.each(["development", "production"])(
       ]);
     });
 
-    it("undoes what the hooks of a node created again change", () => {
-      vi.spyOn(console, "error").mockImplementation(() => {});
-      let opened = 0;
-      const Tab = types
-        .model({ id: types.identifier, opened: 0 })
-        .actions((self) => ({
-          afterCreate() {
-            self.opened = ++opened;
-          },
-        }));
-      const store = types
-        .model({
-          tabs: types.array(Tab),
-          tag: types.maybe(types.string),
-          name: "",
-        })
-        .actions((self) => ({
-          rename(name: string) {
-            self.name = name;
-          },
-        }))
-        .create({ tabs: [{ id: "1" }] });
-      const stop = autorun(() => store.tabs.map((tab) => tab.opened));
-      const backend = createMemoryBackend();
-      const adapter = createMobxStateTreeAdapter(store);
-      const setState = vi.spyOn(adapter, "setState");
-      createSyncEngine({ backend, adapter }).connect();
-      const tabs = [{ id: "1", opened: 1 }];
+    describe("with hooks that change the nodes created again", () => {
+      const setupTabs = (Tab: IAnyModelType) => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const store = types
+          .model({
+            tabs: types.array(Tab),
+            tag: types.maybe(types.string),
+            name: "",
+          })
+          .actions((self) => ({
+            rename(name: string) {
+              self.name = name;
+            },
+          }))
+          .create({ tabs: [{ id: "1" }] });
+        // Creates the instances, as a view does.
+        const stop = autorun(() => JSON.stringify(store.tabs));
+        const backend = createMemoryBackend();
+        const adapter = createMobxStateTreeAdapter(store);
+        const setState = vi.spyOn(adapter, "setState");
+        createSyncEngine({ backend, adapter }).connect();
+        setState.mockClear();
+        return { store, backend, setState, stop };
+      };
 
-      expect(() => backend.receive({ tabs: [], tag: 5, name: "" })).toThrow();
+      it("undoes the change of an item with an identifier", () => {
+        let opened = 0;
+        const { store, backend, setState, stop } = setupTabs(
+          types.model({ id: types.identifier, opened: 0 }).actions((self) => ({
+            afterCreate() {
+              self.opened = ++opened;
+            },
+          })),
+        );
+        const tabs = [{ id: "1", opened: 1 }];
 
-      expect(getSnapshot(store)).toEqual({ tabs, name: "" });
-      setState.mockClear();
-      store.rename("local");
-      expect(getSnapshot(store)).toEqual({ tabs, name: "local" });
-      expect(setState).toHaveBeenCalledTimes(1);
-      stop();
+        expect(() => backend.receive({ tabs: [], tag: 5, name: "" })).toThrow();
+
+        expect(getSnapshot(store)).toEqual({ tabs, name: "" });
+        setState.mockClear();
+        store.rename("local");
+        expect(getSnapshot(store)).toEqual({ tabs, name: "local" });
+        expect(setState).toHaveBeenCalledTimes(1);
+        stop();
+      });
+
+      it("takes no change of an item without an identifier for a local one", () => {
+        let opened = 0;
+        const { store, backend, setState, stop } = setupTabs(
+          types.model({ id: types.string, opened: 0 }).actions((self) => ({
+            afterCreate() {
+              self.opened = ++opened;
+            },
+          })),
+        );
+        expect(() => backend.receive({ tabs: [], tag: 5, name: "" })).toThrow();
+        setState.mockClear();
+
+        store.rename("local");
+
+        expect(setState).toHaveBeenCalledTimes(1);
+        backend.receive({ tabs: [], tag: "ok", name: "" });
+        expect(backend.read()).toEqual({ tabs: [], tag: "ok", name: "local" });
+        stop();
+      });
     });
 
     it("throws the apply's error when a hook makes the undoing throw", () => {
@@ -268,6 +347,7 @@ describe.each(["development", "production"])(
         items: [{ id: "1", v: "x" }],
         selected: "1",
         recent: ["1"],
+        pinned: ["1"],
         tag: "t",
       };
       const store = types
@@ -275,6 +355,7 @@ describe.each(["development", "production"])(
           items: types.array(Item),
           selected: types.reference(Item),
           recent: types.array(types.reference(Item)),
+          pinned: types.array(types.reference(Item)),
           tag: types.maybe(types.string),
         })
         .create(initial);
@@ -285,6 +366,7 @@ describe.each(["development", "production"])(
           items: [],
           selected: "gone",
           recent: ["gone"],
+          pinned: ["gone", "gone"],
           tag: 5,
         } as never),
       ).toThrow(/mobx-state-tree/);
@@ -296,6 +378,10 @@ describe.each(["development", "production"])(
 );
 
 describe("a node destroyed for one that MST fails to create", () => {
+  beforeEach(() => {
+    vi.stubEnv("NODE_ENV", "production");
+  });
+
   const Shape = types
     .model({ id: types.identifier, size: types.maybe(types.number) })
     .actions((self) => ({
@@ -326,7 +412,6 @@ describe("a node destroyed for one that MST fails to create", () => {
     ],
     ["a model property", { ...initial, current: { id: "b", size: "big" } }],
   ])("is replaced by a live one when it was %s", (_, invalid) => {
-    vi.stubEnv("NODE_ENV", "production");
     const store = Board.create(initial);
     const adapter = createMobxStateTreeAdapter(store);
 
@@ -347,5 +432,49 @@ describe("a node destroyed for one that MST fails to create", () => {
     adapter.setState(initial);
 
     expect(getSnapshot(store)).toEqual(initial);
+  });
+
+  it("is replaced in a row whose snapshot the state moves to another row", () => {
+    const rows = ["1", "2", "3"].map((id) => ({ shape: { id, size: 1 } }));
+    const store = types
+      .model({ rows: types.array(types.model({ shape: Shape })) })
+      .create({ rows });
+    store.rows.forEach((row) => row.shape.size);
+    const adapter = createMobxStateTreeAdapter(store);
+    const [first, second] = getSnapshot(store).rows;
+    const moved = (size: unknown) =>
+      ({ rows: [first, { shape: { id: "9", size } }, second] }) as never;
+
+    expect(() => adapter.setState(moved("big"))).toThrow(/mobx-state-tree/);
+
+    expect(getSnapshot(store)).toEqual({ rows });
+    expect(store.rows.map((row) => isAlive(row.shape))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    adapter.setState(moved(9));
+    expect(getSnapshot(store)).toEqual(moved(9));
+  });
+
+  it("is replaced by one with the environment of the tree", () => {
+    const seen: unknown[] = [];
+    const store = types
+      .model({
+        current: Shape.actions((self) => ({
+          afterCreate() {
+            seen.push(getEnv(self).name);
+          },
+        })),
+      })
+      .create({ current: { id: "a", size: 1 } }, { name: "env" });
+    const adapter = createMobxStateTreeAdapter(store);
+
+    expect(() =>
+      adapter.setState({ current: { id: "b", size: "big" } } as never),
+    ).toThrow(/mobx-state-tree/);
+
+    expect(isAlive(store.current)).toBe(true);
+    expect(new Set(seen)).toEqual(new Set(["env"]));
   });
 });
