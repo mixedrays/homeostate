@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { reaction } from "mobx";
-import { applySnapshot, getSnapshot, onSnapshot, types } from "mobx-state-tree";
+import { getSnapshot, onSnapshot, types } from "mobx-state-tree";
 import { createSyncEngine } from "@homeostate/core";
 import { createMemoryBackend } from "@homeostate/core/testing";
 import {
@@ -446,15 +446,30 @@ describe("an invalid remote snapshot", () => {
       expect(getSnapshot(store)).toEqual({ items: [] });
     });
 
-    it("leaves the state to applySnapshot with type checking disabled", () => {
+    it("applies the state unchecked with type checking disabled", () => {
       const { store, backend } = setup("production");
 
       expect(() => backend.receive(invalid)).not.toThrow();
 
-      // MST 7.0 replaces an invalid list with its default, and later releases keep the state.
-      const plain = ItemStore.create({ items: [] });
-      applySnapshot(plain, invalid as object);
-      expect(getSnapshot(store)).toEqual(getSnapshot(plain));
+      expect(getSnapshot(store)).toEqual({
+        items: [kept, { id: 2, title: "bad" }],
+      });
+      expect(backend.read()).toEqual(invalid);
+    });
+
+    it("writes the default over an invalid value of a property that has one", () => {
+      vi.stubEnv("NODE_ENV", "production");
+      const store = types.model({ n: 0 }).create({ n: 1 });
+      const backend = createMemoryBackend();
+      createSyncEngine({
+        backend,
+        adapter: createMobxStateTreeAdapter(store),
+      }).connect();
+
+      backend.receive({ n: "one" });
+
+      expect(getSnapshot(store)).toEqual({ n: 0 });
+      expect(backend.read()).toEqual({ n: 0 });
     });
   });
 });
