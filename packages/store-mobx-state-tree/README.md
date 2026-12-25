@@ -15,7 +15,7 @@ It keeps a state tree node in sync with a CRDT backend such as Yjs, Loro or Auto
 npm install @homeostate/core @homeostate/store-mobx-state-tree mobx mobx-state-tree @homeostate/crdt-yjs yjs
 ```
 
-`mobx` 6 or 7 and `mobx-state-tree` 7 or 8 are peer dependencies.
+`mobx` 6 or 7 and `mobx-state-tree` 7.1+ or 8 are peer dependencies.
 
 ## Usage
 
@@ -57,9 +57,9 @@ snapshot is an object, to sync only that part. Remote changes are applied with `
 instances with an identifier are reconciled in place.
 
 Destroying the node, or an ancestor, stops sync. Without the engine's `onError`, a backend write
-that fails is logged with `console.error`, not thrown. Pass `onInvalidSnapshot` to check each
-remote state against the node's type before it is applied, for peers on another version of the
-model.
+that fails is logged with `console.error`, not thrown. Pass `onInvalidSnapshot` to keep invalid
+values from peers on another version of the model out of the node, or to be told about them; it
+[does not save the peer's changes](https://homeostate.pages.dev/docs/store-mobx-state-tree/introduction#remote-state-that-does-not-fit-the-model).
 
 See the [documentation](https://homeostate.pages.dev/docs/store-mobx-state-tree/introduction) for
 the node's lifetime, connecting later, wiring the adapter without the helper, errors, and remote
