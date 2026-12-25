@@ -180,8 +180,8 @@ happens for code that changes the store in the same task as a remote update; a l
 such as `requestAnimationFrame`, lets user input fall in the window too. A remote change that
 another listener hears of before the engine does is applied the same way, with or without
 `schedule`; see
-[SyncEngine](#syncengine). `disconnect()` also runs a pending apply, and a flush called after
-it does nothing.
+[SyncEngine](#syncengine). So is one that [failed to reach the store](#a-remote-change-that-fails).
+`disconnect()` also runs a pending apply, and a flush called after it does nothing.
 
 A local change waiting for a [batched write](#batched-writes) is merged into a remote apply in the
 same way.
@@ -208,7 +208,7 @@ the remote change both moved and changed, and where it falls back to their posit
 Keys the store keeps local take no part: the merge reads no backend value into them. The merged state
 goes through `setState`, and what the store holds afterwards is written once, as a local change,
 with the backend's state as `previous`; the event it sends is `"remote"`, as for every local
-change that runs a pending apply. After a backend read or write threw, the engine no longer knows
+change that runs a pending apply. After a backend write threw, the engine no longer knows
 what the backend held, so it cannot tell which side changed what: the pending changes then
 replace what the local change did to synced keys, rather than the write reverting them for every
 peer.
@@ -226,8 +226,8 @@ concurrent insert duplicates items. For such an adapter the engine batches local
 - A remote change applied while the write waits is merged with the waiting local change, as a
   local change is merged into a pending apply (see
   [Coalescing remote changes](#coalescing-remote-changes)), and the merged state is written at
-  once, in place of the queued write. A local change that runs a pending apply when its write
-  runs merges the same way.
+  once, in place of the queued write. If that throws, the queued write still runs, as a retry. A
+  local change that runs a pending apply when its write runs merges the same way.
 - Echoes of `setState` write nothing, since the adapter still notifies synchronously.
 - `disconnect()` writes a waiting local change, merged with a pending apply, before it removes
   the subscriptions, since on the next `connect()` the backend would win for every key it holds.
@@ -370,8 +370,10 @@ createSyncEngine({
 });
 ```
 
-The next change is synced as usual. `connect()` still throws, since a failed connect leaves the
-engine disconnected, and errors from `filter`, `schedule` and `onError` itself propagate.
+The next change is synced as usual, after a retry of any
+[remote change that failed](#a-remote-change-that-fails). `connect()` still throws, since a failed
+connect leaves the engine disconnected, and errors from `filter`, `schedule` and `onError` itself
+propagate.
 
 A `read()` or `getState()` that returns something other than an object breaks its contract. The
 engine throws a `TypeError` naming the method and what it returned, such as
@@ -387,6 +389,33 @@ development instead.
 
 However an error is reported, the engine sends an [`"error"`](#when-error-is-sent) sync event,
 and [`getStatus()`](#sync-status) keeps it until the engine recovers.
+
+#### A remote change that fails
+
+When reading or applying a remote change throws, the store lacks a change the backend holds. The
+next local or remote change, even a local change to a local key only, reads the backend again and
+applies what it finds first, by the merge rules of
+[Coalescing remote changes](#coalescing-remote-changes), so what the store changed since is kept
+and nothing is reverted for the peers. What a `setState` that threw changed in the store all the
+same, as when a store subscriber throws, does not count as a local change.
+
+While the retry fails too, the engine writes nothing: local changes stay in the store, and the
+failure stands. A store that rejects a peer's state thus sends nothing until the merged state is
+one it takes, such as after a local change to the value it rejects. Neither does a store that
+normalises the change while a store subscriber throws on every apply, since the engine cannot tell
+that from a change taken in part.
+
+A retry made by a local change or `disconnect()` reports the same error again only once a synced key
+has changed, and until then at most one other error. So `onError` and [sync event](#sync-events)
+listeners may record the error in the store without causing reports without end. Record it in a
+local key when doing so later, such as after an `await`: a change to a synced key then counts as
+the user's. With `batchWrites`, do not record it at all in a store that changes a synced key each
+time it rejects a change: every retry then reports the error again.
+
+`disconnect()` retries once more, which also sends the local changes that waited. If that fails,
+they are lost for each key the backend holds, since the next `connect()` takes its value. Without
+`onError`, `disconnect()` throws the error this retry reports, as it does for a waiting
+[batched write](#batched-writes), and the engine is disconnected all the same.
 
 ## SetupOptions
 
@@ -437,13 +466,13 @@ interface SyncFailure {
 }
 ```
 
-| Method                | Returns                   | Behavior                                                                                                                                                                                                                                    |
-| --------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `connect()`           | `void`                    | Reconciles current state per key, then subscribes to backend and store changes. Calling it again while connected, or while it runs, such as from a store subscriber, does nothing.                                                          |
-| `disconnect()`        | `void`                    | Applies a pending remote change and writes a [batched write](#batched-writes) still waiting, then removes both subscriptions. Calling it while disconnected does nothing. It does not destroy the store, document, provider or persistence. |
-| `getStatus()`         | `SyncStatus`              | The engine's status, with what went wrong. It says nothing about the network. See [Sync status](#sync-status).                                                                                                                              |
-| `getSyncedState()`    | `Record<string, unknown>` | The store's synced keys with the values the store holds, connected or not. See [Synced state](#synced-state).                                                                                                                               |
-| `subscribe(listener)` | `Unsubscribe`             | Calls `listener` after every sync event until unsubscribed, across reconnects. See [Sync events](#sync-events).                                                                                                                             |
+| Method                | Returns                   | Behavior                                                                                                                                                                                                                                                                                            |
+| --------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connect()`           | `void`                    | Reconciles current state per key, then subscribes to backend and store changes. Calling it again while connected, or while it runs, such as from a store subscriber, does nothing.                                                                                                                  |
+| `disconnect()`        | `void`                    | Applies a pending remote change, retries [one that failed](#a-remote-change-that-fails) and writes a [batched write](#batched-writes) still waiting, then removes both subscriptions. Calling it while disconnected does nothing. It does not destroy the store, document, provider or persistence. |
+| `getStatus()`         | `SyncStatus`              | The engine's status, with what went wrong. It says nothing about the network. See [Sync status](#sync-status).                                                                                                                                                                                      |
+| `getSyncedState()`    | `Record<string, unknown>` | The store's synced keys with the values the store holds, connected or not. See [Synced state](#synced-state).                                                                                                                                                                                       |
+| `subscribe(listener)` | `Unsubscribe`             | Calls `listener` after every sync event until unsubscribed, across reconnects. See [Sync events](#sync-events).                                                                                                                                                                                     |
 
 After connection, each local notification writes the full filtered store state to the
 backend, a microtask later for an adapter that sets `batchWrites`, along with what the backend
@@ -477,13 +506,13 @@ const unsubscribe = engine.subscribe((event) => {
 });
 ```
 
-| Event          | Sent                                                                           | Once per                                                                                                                                                                                              |
-| -------------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `"local"`      | after the write to the backend, if any                                         | store notification handled while connected, even one that changed only local keys and wrote nothing, or [batched write](#batched-writes). An echo raised while a remote change is applied sends none. |
-| `"remote"`     | after `setState` and the write of the keys the store changed meanwhile         | apply, so once per flush with `schedule`, even when the store is unchanged. A local change that first runs a pending apply sends `"remote"`, not `"local"`.                                           |
-| `"connect"`    | after reconciliation and both subscriptions; `getStatus().connected` is `true` | `connect()` that connects. It covers seeding and the values adopted from the backend, which send no `"local"` or `"remote"` of their own.                                                             |
-| `"disconnect"` | after both subscriptions are removed; `getStatus().connected` is `false`       | `disconnect()` that disconnects. A pending apply or batched write it runs sends its `"remote"` or `"local"` first; if that throws, `"disconnect"` is still sent, since the engine is disconnected.    |
-| `"error"`      | once a failure is recorded; `getStatus().failure` holds it                     | failure; see [When `"error"` is sent](#when-error-is-sent).                                                                                                                                           |
+| Event          | Sent                                                                           | Once per                                                                                                                                                                                                  |
+| -------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"local"`      | after the write to the backend, if any                                         | store notification handled while connected, even one that changed only local keys and wrote nothing, or [batched write](#batched-writes). An echo raised while a remote change is applied sends none.     |
+| `"remote"`     | after `setState` and the write of the keys the store changed meanwhile         | apply, so once per flush with `schedule`, even when the store is unchanged. A local change that first runs a pending apply sends `"remote"`, not `"local"`.                                               |
+| `"connect"`    | after reconciliation and both subscriptions; `getStatus().connected` is `true` | `connect()` that connects. It covers seeding and the values adopted from the backend, which send no `"local"` or `"remote"` of their own.                                                                 |
+| `"disconnect"` | after both subscriptions are removed; `getStatus().connected` is `false`       | `disconnect()` that disconnects. A pending apply, retry or batched write it runs sends its `"remote"` or `"local"` first; if that throws, `"disconnect"` is still sent, since the engine is disconnected. |
+| `"error"`      | once a failure is recorded; `getStatus().failure` holds it                     | failure reported; a [retry](#a-remote-change-that-fails) that fails the same way reports none; see [When `"error"` is sent](#when-error-is-sent).                                                         |
 
 Events are sent synchronously, once the work is done. Work that throws sends only `"error"`,
 whether the error goes to `onError` or to the caller, and a `connect()` or `disconnect()` that
@@ -500,7 +529,7 @@ unsubscribed by an earlier one during the same event is not called.
 | Failure                                                                          | Events                                                                                                           |
 | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Work that throws: a write, read or `setState`, `connect()`, `filter`, `schedule` | `"error"` alone, before `onError` runs or the error propagates                                                   |
-| A pending apply or batched write that throws in `disconnect()`                   | `"error"`, then `"disconnect"`                                                                                   |
+| A pending apply, retry or batched write that throws in `disconnect()`            | `"error"`, then `"disconnect"`                                                                                   |
 | A [write loop](#reporting-errors)                                                | The `"remote"` of the apply that stopped it, then `"error"`; `onError` hears of the loop first, during the apply |
 
 A write loop lets the apply finish first, and its `"remote"` already shows the failure, so the
@@ -549,9 +578,12 @@ event, and a component mounted later can still read it.
 | -------------------------------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------- |
 | A failed write, or a failed read or `setState`, while syncing                    | Connected                     | The next `"local"` or `"remote"` event                              |
 | `connect()` throws                                                               | Disconnected                  | The next `connect()` that connects                                  |
-| A pending apply fails in `disconnect()`                                          | Connected, then disconnected  | The next `connect()` that connects                                  |
+| A pending apply or retry fails in `disconnect()`                                 | Connected, then disconnected  | The next `connect()` that connects                                  |
 | [`WriteLoopError`](#reporting-errors), in every build, with or without `onError` | Connected                     | An apply that stops no path, a written local change, or a reconnect |
 | `filter` or `schedule` throws                                                    | Connected, without a `source` | The next `"local"` or `"remote"` event                              |
+
+A `"local"` or `"remote"` event keeps the failure of a remote change that arrived during the same
+work and [did not reach the store](#a-remote-change-that-fails).
 
 `disconnect()` keeps a failure, to say why the engine stopped. `onError`
 hears of a write loop once per set of top-level keys, but the status shows it each time it comes back.
@@ -755,8 +787,8 @@ same, `connect()` throws a `TypeError` and leaves the room alone.
 If the store removes the slice while connected, the engine writes nothing, so the room keeps its
 state. The `TypeError` goes to `onError`, or without it to whoever changed the store, and each
 remote change that arrives meanwhile fails the same way and is not applied to the store. When the
-slice returns, it is written as a local change, so it overwrites the room, including the remote
-changes made meanwhile.
+slice returns, it is a local change to what the room held when the slice was removed, and is
+[merged with the remote changes](#a-remote-change-that-fails) made meanwhile.
 
 To treat an absent slice as empty, say so in `get`:
 
@@ -863,7 +895,7 @@ against it with `applyChanges` and `json: true` instead of reading its document,
 with [`createCrdtBackend`](#createcrdtbackend) does; unchanged subtrees of `next` are then the
 same objects and compare by identity. Like `next`, it may
 hold `undefined` and functions, which `json: true` treats as absent. The engine passes nothing
-after a backend read or write threw, and for a write back after `setState` during which the
+after a backend write threw, and for a write back after `setState` during which the
 revision moved, or when it cannot tell. A backend may ignore `previous`.
 
 A document can change before `subscribe` reports it: another listener may hear of a remote

@@ -1,10 +1,13 @@
 import { hasOwn, jsonEqual } from "./json.js";
 import type { CrdtBackend, JsonObject } from "./types.js";
 
-/** What the backend holds now and the base for merging a waiting local change, if any. */
+/** What the backend holds now, for the store to take. */
 export interface RemoteChange {
   held: JsonObject;
-  base?: JsonObject;
+  /** What the backend held when the store last agreed with it, or `undefined` when unknown. */
+  agreed: JsonObject | undefined;
+  /** Whether to merge what the store changed from `agreed` instead of replacing it. */
+  mergeLocal: boolean;
 }
 
 /** Whether the backend holds every entry of the store's synced state by identity. */
@@ -16,8 +19,9 @@ const holdsAll = (held: JsonObject | undefined, state: JsonObject): boolean => {
 };
 
 /**
- * What the engine knows about the backend and the keys the store held. A failed read or write
- * leaves the backend unknown. The store's keys still distinguish removals from keys it never held.
+ * What the engine knows about the backend and the keys the store held. A failed write leaves the
+ * backend unknown, and a remote change that failed to reach the store waits for a retry. The store's
+ * keys still distinguish removals from keys it never held.
  */
 export const createSyncState = ({
   read,
@@ -27,6 +31,16 @@ export const createSyncState = ({
   /** The backend's whole state, including local keys, with equal objects shared with the store. */
   let lastSynced: JsonObject | undefined;
   let lastRevision: unknown;
+  /**
+   * What local changes are told from: what the backend held when the store last agreed with it, but
+   * with what the store keeps although the backend differs, such as after it ignored a change.
+   * Unlike `lastSynced`, it outlives a remote change that failed to reach the store.
+   */
+  let agreed: JsonObject | undefined;
+  /** Whether the store lacks a remote change, since reading or applying it threw. */
+  let missedRemote = false;
+  /** Whether the store ignored a merge with a local change, for the next remote change to merge. */
+  let ignoredLocal = false;
   let heldKeys: ReadonlySet<string> = new Set();
   /** Counts reads for remote changes, including ones nested inside a write. */
   let remoteReads = 0;
@@ -34,22 +48,26 @@ export const createSyncState = ({
   const unchanged = (current: unknown): boolean =>
     current !== undefined && current === lastRevision;
 
-  const recordSynced = (state: JsonObject, current: unknown): void => {
-    lastSynced = state;
-    lastRevision = current;
-  };
-
   const recordHeldKeys = (state: JsonObject): void => {
     heldKeys = new Set(Object.keys(state));
   };
 
   const readRemote = (mergeLocal: boolean): RemoteChange => {
-    const base = mergeLocal ? lastSynced : undefined;
+    const change = {
+      agreed,
+      mergeLocal: mergeLocal || missedRemote || ignoredLocal,
+    };
+    missedRemote = ignoredLocal = false;
     remoteReads++;
     lastSynced = undefined;
-    lastRevision = revision();
-    lastSynced = read();
-    return { held: lastSynced, base };
+    try {
+      lastRevision = revision();
+      lastSynced = agreed = read();
+    } catch (error) {
+      missedRemote = true;
+      throw error;
+    }
+    return { held: lastSynced, ...change };
   };
 
   /** A write replaces the whole synced subtree, so include every key this peer leaves alone. */
@@ -57,17 +75,34 @@ export const createSyncState = ({
     synced: JsonObject,
     removed: string[],
     previous: JsonObject | undefined,
+    store = synced,
   ): void => {
     const held = { ...(previous ?? read()) };
     for (const key of removed) delete held[key];
     const next = { ...held, ...synced };
     const reads = remoteReads;
+    const keysBefore = heldKeys;
     lastSynced = undefined;
-    write(next, previous);
+    // Recorded first, since a remote change that arrives during the write builds on it.
+    agreed = store === synced ? next : { ...next, ...store };
+    recordHeldKeys(synced);
+    try {
+      write(next, previous);
+    } catch (error) {
+      if (remoteReads === reads) {
+        agreed = undefined;
+        heldKeys = keysBefore;
+      }
+      throw error;
+    }
     // A remote change applied during the write has already recorded what it read.
     if (remoteReads !== reads) return;
-    recordSynced(next, revision());
-    recordHeldKeys(synced);
+    lastSynced = next;
+    lastRevision = revision();
+  };
+
+  const invalidate = (): void => {
+    lastSynced = agreed = undefined;
   };
 
   return {
@@ -77,37 +112,65 @@ export const createSyncState = ({
     get heldKeys() {
       return heldKeys;
     },
+    get missedRemote() {
+      return missedRemote;
+    },
 
     /** Reconciliation runs before subscribing, so the seed write can use what we just read. */
     reconcile: (seed: (held: JsonObject) => JsonObject): JsonObject => {
+      // An apply during which a subscriber disconnected may have failed after `disconnect`.
+      missedRemote = ignoredLocal = false;
       const held = read();
       const next = seed(held);
       if (next !== held) write(next, held);
-      recordSynced(next, revision());
+      lastSynced = agreed = next;
+      lastRevision = revision();
       return next;
     },
 
     readRemote,
 
     /**
-     * Before a local write, check for remote changes even if the engine's listener has yet to
-     * hear them. Without a base, a pending apply replaces the local change.
+     * Before a local write, check for remote changes the store lacks: one it missed, or one the
+     * engine's listener has yet to hear.
      */
     readBeforeWrite: (pending: boolean): RemoteChange | undefined => {
-      const base = lastSynced;
-      if (base === undefined) return pending ? readRemote(false) : undefined;
-      const current = revision();
-      if (unchanged(current)) return undefined;
-      lastSynced = undefined;
-      const held = read();
-      if (jsonEqual(held, base)) {
-        // Keep the objects the store already shares with the backend.
-        recordSynced(base, current);
-        return undefined;
+      if (!missedRemote) {
+        if (lastSynced === undefined)
+          return pending ? readRemote(true) : undefined;
+        // The revision recorded after an own write covers a change that arrived during it.
+        if (!pending && unchanged(revision())) return undefined;
       }
-      remoteReads++;
-      recordSynced(held, current);
-      return { held, base };
+      const known = missedRemote ? agreed : lastSynced;
+      const change = readRemote(true);
+      if (known === undefined || !jsonEqual(change.held, known)) return change;
+      // Keep the objects the store already shares with the backend.
+      lastSynced = agreed = known;
+      return undefined;
+    },
+
+    /**
+     * The store ignored the remote change just read, and with it a merged local change if `local`.
+     * Local changes are told from `base` from now on.
+     */
+    recordIgnored: (base: JsonObject, local: boolean): void => {
+      agreed = base;
+      ignoredLocal = local;
+    },
+
+    /** Tell local changes from `base` from now on. */
+    recordAgreed: (base: JsonObject): void => {
+      agreed = base;
+    },
+
+    /**
+     * Leave the remote change just read for the next change to retry. `base` is what the retry
+     * tells local changes from, and `taken` the synced state a `setState` that threw left.
+     */
+    recordMissed: (base: JsonObject | undefined, taken: JsonObject): void => {
+      agreed = base;
+      missedRemote = true;
+      heldKeys = new Set([...heldKeys, ...Object.keys(taken)]);
     },
 
     recordHeldKeys,
@@ -118,7 +181,7 @@ export const createSyncState = ({
       const shared = { ...held };
       for (const key of Object.keys(state))
         if (hasOwn(held, key)) shared[key] = state[key];
-      lastSynced = shared;
+      lastSynced = agreed = shared;
     },
 
     writeLocal: (synced: JsonObject): void => {
@@ -129,22 +192,26 @@ export const createSyncState = ({
       else writeSynced(synced, removed, lastSynced);
     },
 
-    writeBack: (synced: JsonObject, removed: string[]): void => {
+    /** `store` is the store's synced state, which may differ from `synced`, what to write of it. */
+    writeBack: (
+      synced: JsonObject,
+      removed: string[],
+      store: JsonObject,
+    ): void => {
       // A store listener may have edited the document during the apply. When in doubt, read
       // again and let the backend diff against its document.
       writeSynced(
         synced,
         removed,
         unchanged(revision()) ? lastSynced : undefined,
+        store,
       );
     },
 
-    invalidate: (): void => {
-      lastSynced = undefined;
-    },
+    invalidate,
 
     disconnect: (): void => {
-      lastSynced = undefined;
+      invalidate();
       heldKeys = new Set();
     },
   };

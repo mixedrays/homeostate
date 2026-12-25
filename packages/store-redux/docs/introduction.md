@@ -228,13 +228,20 @@ object, the adapter throws:
 `connect()` throws it when the room holds state the store must take. While connected, the engine
 reports it to `onError` with the source `"store"` and keeps it as the status's failure; without
 `onError`, it is thrown to whatever delivered the remote change. Either way the store keeps its
-state, the room keeps the remote one, and nothing is written back. The usual causes:
+state, the room keeps the remote one, and nothing is written back.
+
+Later local changes to any key stay unsent too, until the store takes the merged state, as after a
+hot reload of the fixed reducer. Reloading the page loses those to keys the room holds. See
+[A remote change that fails](../../core/docs/sync-engine.md#a-remote-change-that-fails).
+
+The usual causes:
 
 - The root reducer is not wrapped in `withHomeostate` and has no case for the action, or the
   action's type is misspelled.
 - The case changes the Immer draft instead of returning the payload, as
   `Object.assign(state, action.payload)` does. Immer keeps the old object when the change only
-  removes a key, since the draft then has nothing new.
+  removes a key, since the draft then has nothing new. A case that assigns only the keys it knows
+  does the same when a peer adds another.
 
 The enhancer always wraps the root reducer, but two things can still keep the state as it was:
 

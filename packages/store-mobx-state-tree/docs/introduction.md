@@ -183,10 +183,10 @@ production, the result depends on the type:
 A throw, in either build, can leave part of the state applied to the node.
 
 To keep invalid values out of the node, or to be told about them, pass `onInvalidSnapshot`. It suits
-an app that can react, for example by asking the user to reload. It does not save the peer's
-changes: see the end of this section. The adapter then checks each remote state against the node's
-type before it is applied, in every build, whatever MST's type checking is set to. A state that
-fails the check is never applied, not even its valid parts:
+an app that can react, for example by asking the user to reload. What happens to the peer's changes
+depends on the option: see the end of this section. The adapter then checks each remote state
+against the node's type before it is applied, in every build, whatever MST's type checking is set
+to. A state that fails the check is never applied, not even its valid parts:
 
 | `onInvalidSnapshot` | With an invalid remote state                                                                                                                                                          |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -206,8 +206,16 @@ Each error holds the rejected `value`, and the path to it as `context`; its type
 `applySnapshot` can still throw for a state that passes it, such as a map entry whose key is not its
 identifier.
 
-Rejecting a state does not keep the peer's changes. While the room holds an invalid value, every
-later remote change is rejected too. The next local change then writes the node's state over the
-room, for every peer, so all of those changes are lost, the valid ones included. Peers on different
-versions of the model need a migration strategy, such as a `types.snapshotProcessor` that reads the
-older shape, or a version key the app checks before it connects.
+A rejected state stays in the room while the node keeps its own, and while it holds an invalid value,
+every later remote change is rejected too. What the next local change does depends on whether the
+rejection threw:
+
+- **Not thrown**, as with `"skip"`: it writes the node's state over the room, for every peer, so
+  all of those changes are lost, the valid ones included.
+- **Thrown**: it is merged with the rejected state and checked again, as
+  [any remote change that fails](../../core/docs/sync-engine.md#a-remote-change-that-fails), so
+  nothing this peer changes reaches the room until the merged state fits the model.
+
+Peers on different versions of the model need a migration strategy, such as a
+`types.snapshotProcessor` that reads the older shape, or a version key the app checks before it
+connects.
