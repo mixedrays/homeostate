@@ -31,6 +31,27 @@ const createDoc = (initial: string[] = []) => {
   return doc;
 };
 
+/** A document that records what it is handed, and emits and encodes what a test gives it. */
+const createByteDoc = (encoded: Uint8Array = new Uint8Array()) => {
+  const received: number[][] = [];
+  let emit: (update: Uint8Array) => void = () => {};
+  const doc: PersistableDoc = {
+    encode: () => encoded,
+    apply: (update) => {
+      received.push([...update]);
+    },
+    subscribe: (onUpdate) => {
+      emit = onUpdate;
+      return () => {};
+    },
+  };
+  return {
+    doc,
+    received,
+    emit: (update: Uint8Array) => emit(update),
+  };
+};
+
 let link: NetworkLink | undefined;
 
 beforeEach(() => {
@@ -86,6 +107,36 @@ describe("createNetworkLink", () => {
     vi.advanceTimersByTime(1);
     expect(wire.ops).toEqual(["a", "b", "c"]);
     expect(link.getSnapshot().outgoing).toBe(0);
+  });
+
+  it.each([
+    ["a whole Buffer", () => Buffer.from([7])],
+    ["a Buffer subarray", () => Buffer.from([1, 7, 2]).subarray(1, 2)],
+  ])("delivers %s as it was emitted", (_name, view) => {
+    const doc = createByteDoc();
+    const wire = createByteDoc();
+    link = createNetworkLink(doc.doc, wire.doc, { latency: 10 });
+    vi.advanceTimersByTime(10);
+    wire.received.length = 0;
+
+    const update = view();
+    doc.emit(update);
+    update.fill(9);
+    vi.advanceTimersByTime(10);
+
+    expect(wire.received).toEqual([[7]]);
+  });
+
+  it("delivers a delayed encode() Buffer view as it was returned", () => {
+    const encoded = Buffer.from([1, 7, 2]).subarray(1, 2);
+    const wire = createByteDoc();
+    link = createNetworkLink(createByteDoc(encoded).doc, wire.doc, {
+      latency: 10,
+    });
+    encoded.fill(9);
+    vi.advanceTimersByTime(10);
+
+    expect(wire.received).toEqual([[7]]);
   });
 
   it("holds everything while offline and merges both sides on coming back", () => {

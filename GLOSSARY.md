@@ -289,8 +289,12 @@ Convergence does not mean nothing was lost: a peer that seeds before receiving t
 _Avoid_: Consistency
 
 **Randomized run**:
-A `runRandomized` test that applies random actions to random peers' stores and cuts or restores random links, checking after every delivery that no peer lost a key, then heals, settles and checks convergence. It heals and settles again until a round drops no update, at most 10 rounds, since with a `dropRate` the updates stores write in answer to the healing exchange can be dropped too.
+A `runRandomized` test that applies random actions to random peers' stores and cuts or restores random links, checking after every delivery that no peer lost a key, then heals, settles and checks convergence. It heals and settles again until a round drops no update, at most 10 rounds, since with a `dropRate` the updates stores write in answer to the healing exchange can be dropped too. It checks the test's invariants after every step and once the peers have converged.
 _Avoid_: Fuzz test, chaos test
+
+**Invariant**:
+An app-level rule given to a randomized run, such as unique ids in a list, that throws when the peers' states break it. Peers can converge on a state that breaks one.
+_Avoid_: Assertion, validator
 
 **Lost key**:
 A synced top-level key that a peer's store and document both held, and both lack after a delivery, though no peer deleted it. `advance` and `settle` reject with a `LostKeyError` unless the network's `checkLostKeys` is `false`.

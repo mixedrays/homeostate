@@ -140,6 +140,52 @@ describe("createLocalStorageAdapter with concurrent writers", () => {
     expect(await stored(first)).toEqual([[3]]);
   });
 
+  it("keeps an append made after a clear through a compaction loaded before it", async () => {
+    const first = createLocalStorageAdapter({ storage });
+    const other = createLocalStorageAdapter({ storage });
+    await first.append("doc", bytes(1));
+    const { version } = await first.load("doc");
+
+    await other.clear("doc");
+    await other.append("doc", bytes(2));
+    await first.compact("doc", bytes(1), version);
+
+    expect(await stored(other)).toEqual([[2], [1]]);
+  });
+
+  /** Updates 1 and 2, as stored when every log counted its versions from 1. */
+  const countedFromOne = '{"next":3,"updates":[[1,"AQ=="],[2,"Ag=="]]}';
+
+  it("keeps each new log through compactions loaded before any earlier clear", async () => {
+    const adapter = () => createLocalStorageAdapter({ storage });
+    storage.setItem("homeostate:doc", countedFromOne);
+    const versions = [(await adapter().load("doc")).version];
+
+    for (let round = 10; round < 30; round++) {
+      await adapter().clear("doc");
+      expect(await adapter().load("doc")).toEqual({ updates: [], version: 0 });
+      await adapter().append("doc", bytes(round));
+      const { version } = await adapter().load("doc");
+
+      for (const stale of versions)
+        await adapter().compact("doc", bytes(0), stale);
+
+      expect((await stored(adapter()))[0]).toEqual([round]);
+      versions.push(version);
+    }
+  });
+
+  it("compacts an entry whose log counts from 1", async () => {
+    storage.setItem("homeostate:doc", countedFromOne);
+    const adapter = createLocalStorageAdapter({ storage });
+    const { version } = await adapter.load("doc");
+    await adapter.append("doc", bytes(3));
+
+    await adapter.compact("doc", bytes(9), version);
+
+    expect(await stored(adapter)).toEqual([[3], [9]]);
+  });
+
   /** Holds the lock named `name` until the returned function is called. */
   const hold = async (name: string): Promise<() => void> => {
     let release = () => {};
@@ -258,7 +304,8 @@ describe("createLocalStorageAdapter with concurrent writers", () => {
       const adapter = createLocalStorageAdapter({ ...options, storage });
 
       await adapter.append("doc", bytes(1));
-      await adapter.compact("doc", bytes(2), 1);
+      const { version } = await adapter.load("doc");
+      await adapter.compact("doc", bytes(2), version);
       await adapter.append("doc", bytes(3));
 
       expect(await stored(adapter)).toEqual([[2], [3]]);

@@ -70,6 +70,9 @@ await runRandomized({
 });
 ```
 
+Its `invariants` option also checks the app's own rules, such as `uniqueBy("todos", "id")`, which
+peers can break and still converge.
+
 See the [documentation](https://homeostate.pages.dev/docs/tool-simulator/introduction) for
 every network control and what convergence compares.
 
