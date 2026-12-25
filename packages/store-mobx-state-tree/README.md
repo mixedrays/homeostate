@@ -58,8 +58,9 @@ instances with an identifier are reconciled in place.
 
 Destroying the node, or an ancestor, stops sync. Without the engine's `onError`, a backend write
 that fails is logged with `console.error`, not thrown. Pass `onInvalidSnapshot` to keep invalid
-values from peers on another version of the model out of the node, or to be told about them; it
-[does not save the peer's changes](https://homeostate.pages.dev/docs/store-mobx-state-tree/introduction#remote-state-that-does-not-fit-the-model).
+values from peers on another version of the model out of the node, or to be told about them. With
+`"skip"`, the peer's changes
+[can be lost](https://homeostate.pages.dev/docs/store-mobx-state-tree/introduction#remote-state-that-does-not-fit-the-model).
 
 See the [documentation](https://homeostate.pages.dev/docs/store-mobx-state-tree/introduction) for
 the node's lifetime, connecting later, wiring the adapter without the helper, errors, and remote

@@ -52,10 +52,11 @@ export interface MobxStateTreeAdapterOptions {
    * - a value outside a union, `null` for a model or an item without its identifier can throw
    *
    * A rejected state stays in the backend, and the node keeps its own state. While the backend
-   * holds an invalid value, every later remote state is rejected too, and the next local change
-   * writes the node's state over it, for every peer: all of those changes are lost, the valid ones
-   * included. Peers on different versions of the model need a migration strategy, such as
-   * `types.snapshotProcessor` or a version key, to avoid this.
+   * holds an invalid value, every later remote state is rejected too. If the rejection did not
+   * throw, the next local change writes the node's state over it, for every peer: all of those
+   * changes are lost, the valid ones included. If it threw, local changes stay unsent until the
+   * merged state fits the type. Peers on different versions of the model need a migration strategy,
+   * such as `types.snapshotProcessor` or a version key, to avoid this.
    */
   onInvalidSnapshot?:
     | "throw"

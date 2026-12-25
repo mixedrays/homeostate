@@ -10,5 +10,6 @@ no error. An install that pins 7.0 now fails with npm (`ERESOLVE`), and gets a p
 error with other package managers. Upgrade to 7.1, which has the same `mobx` peer. Staying on 7.0
 needs an override or `--legacy-peer-deps`; there, `onInvalidSnapshot`, new in this release, keeps
 an invalid state from being applied. It has a cost: while the room holds an invalid value, every
-later remote change is rejected too, and the next local change writes the node's state over them,
-for every peer.
+later remote change is rejected too. With `"skip"`, the next local change then writes the node's
+state over them, for every peer; with `"throw"`, local changes stay unsent until the merged state
+fits the model.
