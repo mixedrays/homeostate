@@ -32,7 +32,7 @@ names them. The locked Redux Toolkit needs Redux 5.0.1, so on Redux 4 and on 5.0
 The output ends with one command per run that repeats it with the same versions:
 
 ```bash
-pnpm check:peers store-mobx-state-tree mobx-state-tree@7.0.0 mobx@6.3.0
+pnpm check:peers store-mobx-state-tree mobx-state-tree@7.1.0 mobx@6.3.0
 ```
 
 Any other versions work too. If such a run fails, it leaves the temporary folder in place and
