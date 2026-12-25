@@ -20,10 +20,11 @@ import {
   type IStateTreeNode,
   type IType,
 } from "mobx-state-tree";
-import type {
-  JsonObjectInput,
-  StoreAdapter,
-  Unsubscribe,
+import {
+  keepIdentity,
+  type JsonObjectInput,
+  type StoreAdapter,
+  type Unsubscribe,
 } from "@homeostate/core";
 
 /** A state tree node whose output snapshot is `S` */
@@ -197,13 +198,13 @@ const repairNodes = (
   before: object,
   next: unknown,
 ): void => {
-  // A list whose length changed took `next`, so what threw came after it.
-  if (Array.isArray(before) && before.length !== (node as unknown[]).length)
-    return;
   const applied = (isObject(next) ? next : {}) as Record<string, unknown>;
+  const current = getSnapshot(node) as Record<string, unknown>;
   let holdsNodes = false;
   for (const [key, value] of Object.entries(before)) {
-    if (!isObject(value) || applied[key] === value) continue;
+    // A child that `next` kept has another snapshot if it was created again with this node.
+    if (!isObject(value) || (applied[key] === value && current[key] === value))
+      continue;
     const child = childNode(node, key);
     if (child === undefined) continue;
     holdsNodes = true;
@@ -235,6 +236,21 @@ const repairNodes = (
  */
 const leftByFailedApply = new WeakSet<object>();
 
+/**
+ * How MST's errors start for a value of a wrong type. Unlike others, such as the one for a map
+ * entry under another key, they depend on nothing but the value.
+ */
+const TYPE_ERROR =
+  /^\[mobx-state-tree\] (Error while converting|No matching type for union)/;
+
+/** An apply of `state` that threw a type error */
+interface Rejection<S> {
+  /** The node's snapshot before the apply */
+  before: S;
+  state: S;
+  error: Error;
+}
+
 class MobxStateTreeAdapter<
   S extends JsonObjectInput,
 > implements StoreAdapter<S> {
@@ -242,6 +258,8 @@ class MobxStateTreeAdapter<
   private onInvalidSnapshot: MobxStateTreeAdapterOptions["onInvalidSnapshot"];
   /** The last snapshot the listeners heard of; a node with another one has a change to report. */
   private reported: S | undefined;
+  /** The last apply that threw a type error */
+  private rejection: Rejection<S> | undefined;
 
   constructor(node: SnapshotNode<S>, options: MobxStateTreeAdapterOptions) {
     this.node = node;
@@ -266,12 +284,16 @@ class MobxStateTreeAdapter<
         }
       }
     }
+    if (this.rejection && this.isSameRejection(state, this.rejection))
+      throw this.rejection.error;
     // In one batch, so that no reaction sees the partly applied state.
     transaction(() => {
       const before = getSnapshot(this.node);
       try {
         this.apply(state);
       } catch (error) {
+        if (error instanceof Error && TYPE_ERROR.test(error.message))
+          this.rejection = { before, state, error };
         this.restore(before, state);
         if (before === this.reported || leftByFailedApply.has(before))
           leftByFailedApply.add(getSnapshot(this.node));
@@ -280,15 +302,43 @@ class MobxStateTreeAdapter<
     });
   }
 
+  /**
+   * Whether MST would reject `state` for the same value again: it holds everything the rejected
+   * state changed, and does not fit the type. One that fits is applied, since a hook may have
+   * thrown the error, and a type may accept more than before.
+   *
+   * The engine retries a failed apply with each local change. Applied and undone again, the state
+   * would create the nodes it removes again, and a hook of theirs that makes a local change later,
+   * as when it has loaded data, would keep that going without end.
+   */
+  private isSameRejection(state: S, rejection: Rejection<S>): boolean {
+    const { before, state: rejected } = rejection;
+    for (const key of Object.keys({ ...before, ...rejected }) as (keyof S)[])
+      if (
+        before[key] !== rejected[key] &&
+        keepIdentity(rejected[key], state[key]) !== rejected[key]
+      )
+        return false;
+    return !getType(this.node).is(state);
+  }
+
   /** Undoes a failed apply of `state`, which kept every property MST assigned before the throw. */
   private restore(before: S, state: S): void {
-    // The repair runs the hooks of the nodes that applying `before` created again, so that what
-    // they change is no local change later. The second pass undoes it, except in items without an
-    // identifier, which each apply creates again.
-    for (const last of [false, false, true])
+    const repair = () => repairNodes(this.node, before, state);
+    const undo = () => {
       try {
-        repairNodes(this.node, before, state);
-        if (!last) this.apply(before);
+        this.apply(before);
+      } catch {
+        // `apply` reads items, which runs the hooks of new ones, and those may throw.
+        applySnapshot(this.node, before);
+      }
+    };
+    // The repair runs the hooks of the nodes that `undo` created again, so that what they change
+    // is no local change later. The second `undo` reverts it, except in items without an
+    // identifier, which each apply creates again.
+    for (const step of [repair, undo, repair, undo, repair])
+      try {
+        step();
       } catch {
         // A hook may throw. The error to report is still the one of the apply.
       }
