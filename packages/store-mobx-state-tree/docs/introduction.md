@@ -180,8 +180,6 @@ production, the result depends on the type:
   can `null` for a model or for a list or map inside another one, and an item without its
   identifier.
 
-A throw, in either build, can leave part of the state applied to the node.
-
 To keep invalid values out of the node, or to be told about them, pass `onInvalidSnapshot`. It suits
 an app that can react, for example by asking the user to reload. What happens to the peer's changes
 depends on the option: see the end of this section. The adapter then checks each remote state
@@ -203,8 +201,31 @@ const engine = syncStateTree(store, {
 
 Each error holds the rejected `value`, and the path to it as `context`; its type is exported as
 `SnapshotValidationError`. The check validates the whole state on every remote change.
-`applySnapshot` can still throw for a state that passes it, such as a map entry whose key is not its
-identifier.
+
+When `applySnapshot` itself throws, the node goes back to the state it had, and the error is thrown
+whatever the option, `"skip"` included. A state that passes the check can make it throw too, such as
+one with a map entry stored under another key than its identifier. Reactions and snapshot listeners
+never see the partly applied state; patch listeners hear of it and of its undoing. Some effects
+remain:
+
+- Nodes the state had already removed or replaced are created again: their lifecycle hooks run, their
+  volatile state is lost, and instances the app still holds are no longer in the tree. A map entry
+  comes back last, and a `types.safeReference` from outside the synced node stays cleared.
+- Each local change retries the state. The retry leaves the node alone while MST would reject the
+  same value for its type. After another error, such as from a wrong map key, a hook or a union
+  dispatcher that returns no type, or after a change to a top-level key the state changed too, it
+  creates the nodes again. If a hook then stores a new value each time, such as a load time, that is
+  the next local change, and this can repeat without end.
+- MST keeps the identifiers of nodes it created before the throw. Even after a peer fixes the state,
+  reading a `types.reference` to one throws, and a `types.safeReference` to one makes applying the
+  fixed state throw, so sync stays stopped in both directions, also after a reconnect. Create the
+  store again and sync the new one.
+- A `beforeDestroy` hook that throws can leave the node partly updated. A map entry the node already
+  held under another key than its identifier stays removed, since MST refuses to add it.
+- On MST 7.1.0 with type checking disabled, a node the app never read, inside a list item without an
+  identifier, can stay broken: each later state that changes it throws a `TypeError`.
+
+A state that fails the option's check is never applied, so it has none of these effects.
 
 A rejected state stays in the room while the node keeps its own, and while it holds an invalid value,
 every later remote change is rejected too. What the next local change does depends on whether the
