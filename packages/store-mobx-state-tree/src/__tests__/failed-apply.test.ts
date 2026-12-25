@@ -483,24 +483,109 @@ describe.each(["development", "production"])(
         expect(getSnapshot(store)).toEqual(state);
       });
 
-      it("applies it once the type accepts it", () => {
-        const kinds = new Map([["a", types.model({ kind: "a" })]]);
+      /** A union, whose missing match throws in production too, as a wrong literal does not */
+      const Kind = (kind: string) =>
+        types.model({ kind: types.union(types.literal(kind)) });
+
+      describe.each([
+        ["no type", undefined],
+        ["a type it does not fit", Kind("a")],
+      ])("which a union dispatcher knows %s for", (_, fallback) => {
+        const setup = () => {
+          const kinds = new Map([["a", Kind("a")]]);
+          const dispatcher = ({ kind }: { kind: string }) =>
+            (kinds.get(kind) ?? fallback)!;
+          const store = types
+            .model({
+              block: types.union({ dispatcher }, Kind("a")),
+              name: types.string,
+              tags: types.array(types.string),
+            })
+            .create({ block: { kind: "a" }, name: "" });
+          const adapter = createMobxStateTreeAdapter(store);
+          const state = {
+            ...getSnapshot(store),
+            block: { kind: "b" },
+            name: unchecked,
+          };
+          return { kinds, store, adapter, state };
+        };
+
+        it("throws the same error for it again", () => {
+          const { adapter, state } = setup();
+          const errors: unknown[] = [];
+
+          for (let i = 0; i < 2; i++)
+            try {
+              adapter.setState(state as never);
+            } catch (error) {
+              errors.push(String(error));
+            }
+
+          expect(errors).toHaveLength(2);
+          expect(errors[1]).toBe(errors[0]);
+        });
+
+        it.each([{}, { tags: [unchecked, unchecked] }])(
+          "applies it once the dispatcher knows one, with %j",
+          (others) => {
+            const { kinds, store, adapter, state } = setup();
+            expect(() => adapter.setState(state as never)).toThrow();
+
+            kinds.set("b", Kind("b"));
+            adapter.setState({ ...state, ...others } as never);
+
+            expect(getSnapshot(store)).toEqual({ ...state, ...others });
+          },
+        );
+      });
+
+      it("applies it once another key changes what it is converted to", () => {
         const store = types
           .model({
-            block: types.union(
-              { dispatcher: ({ kind }: { kind: string }) => kinds.get(kind)! },
-              types.model({ kind: "a" }),
-            ),
+            unit: types.string,
+            size: types.union(types.number, types.literal("auto")),
+            name: types.string,
           })
-          .create({ block: { kind: "a" } });
+          .preProcessSnapshot((snapshot) =>
+            snapshot.unit === "text"
+              ? { ...snapshot, size: Number(snapshot.size) }
+              : snapshot,
+          )
+          .create({ unit: "px", size: 1, name: "" });
         const adapter = createMobxStateTreeAdapter(store);
-        const state = { block: { kind: "b" } };
-        expect(() => adapter.setState(state)).toThrow();
+        const state = { unit: "px", size: "20", name: unchecked };
+        expect(() => adapter.setState(state as never)).toThrow();
 
-        kinds.set("b", types.model({ kind: "b" }));
-        adapter.setState(state);
+        adapter.setState({ ...state, unit: "text" } as never);
 
-        expect(getSnapshot(store)).toEqual(state);
+        expect(getSnapshot(store)).toEqual({
+          ...state,
+          unit: "text",
+          size: 20,
+        });
+      });
+
+      it("applies it again after another state was applied", () => {
+        const store = Root.create(initial);
+        const adapter = createMobxStateTreeAdapter(store);
+        const errors: unknown[] = [];
+        const rejected = () => {
+          try {
+            adapter.setState(invalidTag as never);
+          } catch (error) {
+            errors.push(error);
+          }
+        };
+
+        rejected();
+        rejected();
+        adapter.setState({ ...initial, tag: "ok" });
+        rejected();
+
+        expect(errors).toHaveLength(3);
+        expect(errors[1]).toBe(errors[0]);
+        expect(errors[2]).not.toBe(errors[0]);
       });
     });
 

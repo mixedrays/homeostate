@@ -21,7 +21,7 @@ import {
   type IType,
 } from "mobx-state-tree";
 import {
-  keepIdentity,
+  jsonEqual,
   type JsonObjectInput,
   type StoreAdapter,
   type Unsubscribe,
@@ -248,6 +248,8 @@ interface Rejection<S> {
   /** The node's snapshot before the apply */
   before: S;
   state: S;
+  /** What does not fit the type in `state`; see `mismatches` */
+  mismatches: string;
   error: Error;
 }
 
@@ -258,7 +260,7 @@ class MobxStateTreeAdapter<
   private onInvalidSnapshot: MobxStateTreeAdapterOptions["onInvalidSnapshot"];
   /** The last snapshot the listeners heard of; a node with another one has a change to report. */
   private reported: S | undefined;
-  /** The last apply that threw a type error */
+  /** The last apply, if it threw a type error */
   private rejection: Rejection<S> | undefined;
 
   constructor(node: SnapshotNode<S>, options: MobxStateTreeAdapterOptions) {
@@ -286,14 +288,17 @@ class MobxStateTreeAdapter<
     }
     if (this.rejection && this.isSameRejection(state, this.rejection))
       throw this.rejection.error;
+    this.rejection = undefined;
     // In one batch, so that no reaction sees the partly applied state.
     transaction(() => {
       const before = getSnapshot(this.node);
       try {
         this.apply(state);
       } catch (error) {
-        if (error instanceof Error && TYPE_ERROR.test(error.message))
-          this.rejection = { before, state, error };
+        if (error instanceof Error && TYPE_ERROR.test(error.message)) {
+          const mismatches = this.mismatches(state);
+          this.rejection = { before, state, mismatches, error };
+        }
         this.restore(before, state);
         if (before === this.reported || leftByFailedApply.has(before))
           leftByFailedApply.add(getSnapshot(this.node));
@@ -304,8 +309,9 @@ class MobxStateTreeAdapter<
 
   /**
    * Whether MST would reject `state` for the same value again: it holds everything the rejected
-   * state changed, and does not fit the type. One that fits is applied, since a hook may have
-   * thrown the error, and a type may accept more than before.
+   * state changed, and the same values of it do not fit the type. Asking only whether it fits is
+   * not enough: in production, MST also applies values that do not, and what a value is checked
+   * against can change, with another key or with a type that loads later.
    *
    * The engine retries a failed apply with each local change. Applied and undone again, the state
    * would create the nodes it removes again, and a hook of theirs that makes a local change later,
@@ -316,10 +322,27 @@ class MobxStateTreeAdapter<
     for (const key of Object.keys({ ...before, ...rejected }) as (keyof S)[])
       if (
         before[key] !== rejected[key] &&
-        keepIdentity(rejected[key], state[key]) !== rejected[key]
+        !jsonEqual(state[key], rejected[key])
       )
         return false;
-    return !getType(this.node).is(state);
+    return (
+      rejection.mismatches !== "" &&
+      this.mismatches(state) === rejection.mismatches
+    );
+  }
+
+  /** The paths of the values in `state` that do not fit the type; `""` if none are known */
+  private mismatches(state: S): string {
+    const type = getType(this.node);
+    try {
+      return type
+        .validate(state, [{ path: "", type }])
+        .map(({ context }) => context.map(({ path }) => path).join("/"))
+        .join();
+    } catch {
+      // Thrown for a value that the dispatcher of a union knows no type for.
+      return "";
+    }
   }
 
   /** Undoes a failed apply of `state`, which kept every property MST assigned before the throw. */
