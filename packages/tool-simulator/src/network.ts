@@ -289,7 +289,14 @@ export function createNetwork(options: NetworkOptions = {}): Network {
       at = Math.max(at, lastDue.get(key) ?? 0);
       lastDue.set(key, at);
     }
-    const message: Message = { from, to, update, at, order: order++ };
+    const message: Message = {
+      from,
+      to,
+      // The document may reuse its buffer; `slice()` would not copy a Node `Buffer`.
+      update: new Uint8Array(update),
+      at,
+      order: order++,
+    };
     // Keep the queue sorted by due time, then by sending order.
     let index = queue.length;
     while (
@@ -312,8 +319,7 @@ export function createNetwork(options: NetworkOptions = {}): Network {
         stats.dropped++;
         continue;
       }
-      // The document may reuse its buffer for the next update.
-      schedule(from, to, update.slice());
+      schedule(from, to, update);
     }
   };
 

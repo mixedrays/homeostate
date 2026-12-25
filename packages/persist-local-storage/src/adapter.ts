@@ -50,6 +50,13 @@ const isLog = (value: unknown): value is Log =>
       typeof entry[1] === "string",
   );
 
+/**
+ * First version of a new log. Random, because `clear` leaves no counter to continue from: a
+ * version loaded before it must not name an update stored after it. Stays far enough below
+ * `Number.MAX_SAFE_INTEGER` to count up from.
+ */
+const firstVersion = (): number => 1 + Math.floor(Math.random() * 2 ** 52);
+
 const webLocks = (): LockManager | undefined =>
   typeof navigator === "undefined" ? undefined : navigator.locks;
 
@@ -83,7 +90,7 @@ export const createLocalStorageAdapter = (
 
   const read = (key: string): Log => {
     const text = storage().getItem(prefix + key);
-    if (text === null) return { next: 1, updates: [] };
+    if (text === null) return { next: firstVersion(), updates: [] };
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
@@ -152,7 +159,10 @@ export const createLocalStorageAdapter = (
     compact: (key, snapshot, version) =>
       mutate(key, () => {
         const log = read(key);
-        const kept = log.updates.filter(([entry]) => entry > version);
+        // Matched exactly: when `version` is gone, a compaction or clear already removed every
+        // update it covers, and a log started since may count from below it.
+        const covered = log.updates.findIndex(([entry]) => entry === version);
+        const kept = log.updates.slice(covered + 1);
         write(key, add({ next: log.next, updates: kept }, snapshot));
       }),
 

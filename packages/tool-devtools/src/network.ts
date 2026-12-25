@@ -140,8 +140,8 @@ export function createNetworkLink(
     }
     const at = Math.max(Date.now() + delay, direction.lastAt);
     direction.lastAt = at;
-    // The document may reuse its buffer for the next update.
-    direction.queue.push({ update: update.slice(), at });
+    // The document may reuse its buffer; `slice()` would not copy a Node `Buffer`.
+    direction.queue.push({ update: new Uint8Array(update), at });
     arm(direction);
     emit();
   };
