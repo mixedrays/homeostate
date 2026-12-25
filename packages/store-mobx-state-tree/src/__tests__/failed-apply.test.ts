@@ -459,6 +459,18 @@ describe.each(["development", "production"])(
         });
       });
 
+      it("reports the new value when a peer sends another one MST rejects", () => {
+        const invalid = { ...invalidTag, tag: 6 } as never;
+        const adapter = createMobxStateTreeAdapter(Root.create(initial));
+        thrownBy(() => adapter.setState(invalidTag as never));
+
+        const error = thrownBy(() => adapter.setState(invalid));
+
+        expect(error).toEqual(
+          thrownBy(() => applySnapshot(Root.create(initial), invalid)),
+        );
+      });
+
       it("applies it again after another state was applied", () => {
         const store = Root.create(initial);
         const adapter = createMobxStateTreeAdapter(store);
