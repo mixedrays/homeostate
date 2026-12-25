@@ -194,14 +194,22 @@ Each error holds the rejected `value`, and the path to it as `context`; its type
 When `applySnapshot` itself throws, the error is thrown whatever the option, `"skip"` included, and
 the node goes back to the state it had. Some states that pass the check make it throw, such as one
 with a map entry stored under another key than its identifier. No reaction or snapshot listener sees
-what was applied before the throw; patch listeners hear of it and of its undoing. Two effects remain:
+what was applied before the throw; patch listeners hear of it and of its undoing. Some effects remain:
 
-- A node the state had already removed or replaced is created again, so its lifecycle hooks run and
-  its volatile state is lost.
-- MST keeps the identifiers of nodes it created before the throw, so a `types.reference` to one of
-  them can throw even after a peer fixes the state.
+- A node the state had already removed or replaced is created again: its lifecycle hooks run, its
+  volatile state is lost, and an instance the app still holds is no longer in the tree. A map entry
+  comes back as the last one, and a `types.safeReference` from outside the synced node stays cleared.
+- Each local change retries the state. The retry leaves the node alone while MST would reject the
+  same value for its type. After any other error, such as a wrong map key or a hook's, or a change to
+  a top-level key that the state changed too, it creates nodes again. A hook that then stores a new
+  value each time, such as a load time, makes the next local change, so this can repeat without end.
+- MST keeps the identifiers of nodes it created before the throw. Even after a peer fixes the state,
+  reading a `types.reference` to one of them throws. With a `types.safeReference` to one, applying the
+  fixed state throws, so sync stays stopped in both directions, also after a reconnect. Create the
+  store again and sync the new one.
+- A `beforeDestroy` hook that throws can leave the node partly updated.
 
-A state that fails the option's check is never applied, so it has neither effect.
+A state that fails the option's check is never applied, so it has none of these effects.
 
 A rejected state stays in the room while the node keeps its own. What the next local change does
 depends on whether the rejection threw:
