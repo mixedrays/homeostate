@@ -200,14 +200,18 @@ what was applied before the throw; patch listeners hear of it and of its undoing
   volatile state is lost, and an instance the app still holds is no longer in the tree. A map entry
   comes back as the last one, and a `types.safeReference` from outside the synced node stays cleared.
 - Each local change retries the state. The retry leaves the node alone while MST would reject the
-  same value for its type. After any other error, such as a wrong map key or a hook's, or a change to
-  a top-level key that the state changed too, it creates nodes again. A hook that then stores a new
-  value each time, such as a load time, makes the next local change, so this can repeat without end.
+  same value for its type. It creates nodes again after any other error, such as for a wrong map key,
+  from a hook or from a union dispatcher that returns no type, and after a change to a top-level key
+  that the state changed too. A hook that then stores a new value each time, such as a load time,
+  makes the next local change, so this can repeat without end.
 - MST keeps the identifiers of nodes it created before the throw. Even after a peer fixes the state,
   reading a `types.reference` to one of them throws. With a `types.safeReference` to one, applying the
   fixed state throws, so sync stays stopped in both directions, also after a reconnect. Create the
   store again and sync the new one.
-- A `beforeDestroy` hook that throws can leave the node partly updated.
+- A `beforeDestroy` hook that throws can leave the node partly updated. A map entry that the node
+  already held under another key than its identifier stays removed, since MST refuses to add it.
+- On MST 7.1.0 with type checking disabled, a node inside a list item without an identifier can stay
+  broken if the app never read it. Each later state that changes it then throws a `TypeError`.
 
 A state that fails the option's check is never applied, so it has none of these effects.
 
