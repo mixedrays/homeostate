@@ -17,7 +17,7 @@ It keeps a state tree node in sync with a CRDT backend such as
 npm install @homeostate/core @homeostate/store-mobx-state-tree mobx mobx-state-tree @homeostate/crdt-yjs yjs
 ```
 
-`mobx` 6 or 7 and `mobx-state-tree` 7 or 8 are peer dependencies.
+`mobx` 6 or 7 and `mobx-state-tree` 7.1+ or 8 are peer dependencies.
 
 ## Usage
 
@@ -168,12 +168,25 @@ A peer on another version of the app can send a state the node's type rejects, s
 renamed field, a new `types.enumeration` member or a stricter type. By default `applySnapshot`
 decides what happens to it, and that differs by build. In development it throws MST's type check
 error, which goes to `onError` or, without it, to the provider. With type checking disabled, as in
-production, it applies the state unchecked, so a field can hold a value of the wrong type, such as
-a number in a `types.identifier`.
+production, the result depends on the type:
 
-Pass `onInvalidSnapshot` to check each remote state against the node's type before it is applied,
-in every build, whatever MST's type checking is set to. An invalid state is never applied, not even
-its valid parts:
+- Most values are applied unchecked, so a field can hold a value of the wrong type, such as a number
+  in a `types.identifier`.
+- A property with a default, such as `done: false` or a `types.optional`, can go back to it, and a
+  list or map property sent as `null` can be emptied. The engine writes the default to the room, for
+  every peer. Don't wrap a `types.snapshotProcessor` that migrates an older shape in
+  `types.optional`: one invalid value inside can reset all of it.
+- A value that fits no member of a `types.maybe`, `types.enumeration` or other union can throw, as
+  can `null` for a model or for a list or map inside another one, and an item without its
+  identifier.
+
+A throw, in either build, can leave part of the state applied to the node.
+
+To keep invalid values out of the node, or to be told about them, pass `onInvalidSnapshot`. It suits
+an app that can react, for example by asking the user to reload. What happens to the peer's changes
+depends on the option: see the end of this section. The adapter then checks each remote state
+against the node's type before it is applied, in every build, whatever MST's type checking is set
+to. A state that fails the check is never applied, not even its valid parts:
 
 | `onInvalidSnapshot` | With an invalid remote state                                                                                                                                                          |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -190,12 +203,15 @@ const engine = syncStateTree(store, {
 
 Each error holds the rejected `value`, and the path to it as `context`; its type is exported as
 `SnapshotValidationError`. The check validates the whole state on every remote change.
+`applySnapshot` can still throw for a state that passes it, such as a map entry whose key is not its
+identifier.
 
-A rejected state stays in the room while the node keeps its own. What the next local change does
-depends on whether the rejection threw:
+A rejected state stays in the room while the node keeps its own, and while it holds an invalid value,
+every later remote change is rejected too. What the next local change does depends on whether the
+rejection threw:
 
 - **Not thrown**, as with `"skip"`: it writes the node's state over the room, for every peer, so
-  what the peer changed is lost, its valid changes included.
+  all of those changes are lost, the valid ones included.
 - **Thrown**: it is merged with the rejected state and checked again, as
   [any remote change that fails](../../core/docs/sync-engine.md#a-remote-change-that-fails), so
   nothing this peer changes reaches the room until the merged state fits the model.
