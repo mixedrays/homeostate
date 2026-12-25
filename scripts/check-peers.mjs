@@ -10,9 +10,10 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { parseArgs } from "node:util";
 import assert from "node:assert/strict";
 import semver from "semver";
 
@@ -25,7 +26,7 @@ const companions = {
   "@angular/core": ["@angular/compiler"],
 };
 
-const usage = `Usage: pnpm check:peers <package|all> <minimum|newest>
+const usage = `Usage: pnpm check:peers <package|all> <minimum|newest> [--since <ref>]
        pnpm check:peers <package> <peer>@<version>...`;
 
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -161,6 +162,31 @@ const withWorkspaceDependencies = (folder, found = new Set()) => {
   return found;
 };
 
+/**
+ * Those of `folders` that the changes since `ref` can affect: where a manifest of the package, or
+ * of a workspace package it needs, changed, or all if a file they share did.
+ */
+const affectedSince = (ref, folders) => {
+  const changed = execFileSync(
+    "git",
+    ["diff", "--name-only", "--no-renames", "--merge-base", ref],
+    { encoding: "utf8" },
+  ).split("\n");
+  // The workflow's `paths` list the shared files, next to a pattern for the manifests.
+  const shared = [
+    ...readFileSync(".github/workflows/peers.yml", "utf8").matchAll(
+      /^ +- ([\w./-]+)$/gm,
+    ),
+  ].map(([, path]) => path);
+  assert(shared.includes("scripts/check-peers.mjs"), "No paths in peers.yml");
+  if (changed.some((file) => shared.includes(file))) return folders;
+  return folders.filter((folder) =>
+    [...withWorkspaceDependencies(folder)].some((name) =>
+      changed.includes(`packages/${name}/package.json`),
+    ),
+  );
+};
+
 const copyWorkspace = (folder) => {
   const copy = mkdtempSync(join(tmpdir(), `homeostate-peers-${folder}-`));
   const folders = withWorkspaceDependencies(folder);
@@ -182,7 +208,7 @@ const copyWorkspace = (folder) => {
 };
 
 /** Removes the tests that use a dev dependency which rules `versions` out. */
-const dropUnusableTests = (folder, versions, copy) => {
+const dropUnusableTests = (folder, versions, copy, print) => {
   const root = join(copy, "packages", folder);
   const tests = join(root, "src/__tests__");
   for (const name of Object.keys(manifestOf(folder).devDependencies)) {
@@ -196,13 +222,13 @@ const dropUnusableTests = (folder, versions, copy) => {
       if (!readFileSync(join(tests, file), "utf8").includes(`"${name}"`))
         continue;
       rmSync(join(tests, file));
-      console.log(`Skipping ${file}: ${name} ${release.version} does not fit`);
+      print(`Skipping ${file}: ${name} ${release.version} does not fit`);
     }
   }
 };
 
 /** Checks that `folder` imports `versions`, with no second copy of a peer installed. */
-const verifyImports = (folder, versions, copy) => {
+const verifyImports = (folder, versions, copy, print) => {
   const cwd = join(copy, "packages", folder);
   const installed = readdirSync(join(copy, "node_modules/.pnpm"));
   for (const peer of Object.keys(manifestOf(folder).peerDependencies)) {
@@ -219,7 +245,7 @@ const verifyImports = (folder, versions, copy) => {
       new RegExp(`^file://(.+/node_modules/${peer})/`),
     );
     const { version } = readJson(join(prefix, "package.json"));
-    console.log(`${folder} imports ${peer} ${version}`);
+    print(`${folder} imports ${peer} ${version}`);
     assert.equal(version, versions[peer], peer);
     const copies = installed
       .filter((entry) => entry.startsWith(`${peer.replace("/", "+")}@`))
@@ -228,34 +254,41 @@ const verifyImports = (folder, versions, copy) => {
   }
 };
 
-let child;
+const children = new Set();
 let interrupted = false;
 for (const signal of ["SIGINT", "SIGTERM"])
   process.on(signal, () => {
     interrupted = true;
-    if (child?.exitCode === null) process.kill(-child.pid, signal);
+    for (const child of children)
+      if (child.exitCode === null) process.kill(-child.pid, signal);
   });
 
-/** Runs pnpm in a process group of its own, so that an interrupt stops all of it. */
-const pnpm = (args, cwd, output = "inherit") =>
+/**
+ * Runs pnpm and returns its output. A process group of its own lets an interrupt stop all of it.
+ */
+const pnpm = (args, cwd) =>
   new Promise((resolve, reject) => {
-    child = spawn("pnpm", args, {
+    const child = spawn("pnpm", args, {
       cwd,
       detached: true,
-      stdio: ["ignore", output, output],
+      stdio: ["ignore", "pipe", "pipe"],
     });
+    children.add(child);
     let text = "";
-    child.stdout?.on("data", (chunk) => (text += chunk));
-    child.stderr?.on("data", (chunk) => (text += chunk));
+    child.stdout.on("data", (chunk) => (text += chunk));
+    child.stderr.on("data", (chunk) => (text += chunk));
     child.on("error", reject);
     child.on("close", (code) => {
-      if (code === 0 && !interrupted) resolve();
+      children.delete(child);
+      if (code === 0 && !interrupted) resolve(text);
       else reject(new Error(`${text}Command failed: pnpm ${args.join(" ")}`));
     });
   });
 
+/** Prints its output at the end, so that runs at the same time don't mix theirs. */
 const check = async (folder, versions, keepOnFailure) => {
-  console.log(`\n=== ${folder} ${pins(versions)}`);
+  const output = [`\n=== ${folder} ${pins(versions)}`];
+  const print = (text) => output.push(text.trimEnd());
   const copy = copyWorkspace(folder);
   let passed = true;
   const step = async (run) => {
@@ -264,15 +297,15 @@ const check = async (folder, versions, keepOnFailure) => {
       await run();
     } catch (error) {
       passed = false;
-      console.error(error.message);
+      print(error.message);
     }
   };
 
   await step(async () => {
     // Published packages are built against the locked versions, not the consumer's.
-    await pnpm(["install", "--frozen-lockfile"], copy, "pipe");
-    await pnpm(["--filter", "./packages/*", "run", "build"], copy, "pipe");
-    dropUnusableTests(folder, versions, copy);
+    await pnpm(["install", "--frozen-lockfile"], copy);
+    await pnpm(["--filter", "./packages/*", "run", "build"], copy);
+    dropUnusableTests(folder, versions, copy, print);
     const manifest = readJson(join(copy, "package.json"));
     manifest.pnpm = { overrides: versions };
     writeFileSync(join(copy, "package.json"), JSON.stringify(manifest));
@@ -280,9 +313,8 @@ const check = async (folder, versions, keepOnFailure) => {
     await pnpm(
       ["install", "--no-frozen-lockfile", "--config.modules-cache-max-age=0"],
       copy,
-      "pipe",
     );
-    verifyImports(folder, versions, copy);
+    verifyImports(folder, versions, copy, print);
   });
   if (passed)
     for (const command of [
@@ -290,30 +322,38 @@ const check = async (folder, versions, keepOnFailure) => {
       ["tsc", "-p", "tsconfig.test.json"],
       ["node", "scripts/check-packages.mjs"],
     ])
-      await step(() => pnpm(["exec", ...command], copy));
+      await step(async () => print(await pnpm(["exec", ...command], copy)));
 
-  if (!passed && keepOnFailure && !interrupted)
-    console.log(`Left in place: ${copy}`);
+  if (!passed && keepOnFailure && !interrupted) print(`Left in place: ${copy}`);
   else rmSync(copy, { recursive: true, force: true, maxRetries: 5 });
-  if (interrupted) process.exit(1);
+  console.log(output.join("\n"));
   return passed;
 };
 
-const [target, ...selection] = process.argv.slice(2);
+const {
+  positionals: [target, ...selection],
+  values: { since },
+} = parseArgs({
+  allowPositionals: true,
+  options: { since: { type: "string" } },
+});
 const checkable = readdirSync("packages").filter(
   (folder) => manifestOf(folder).peerDependencies,
 );
-const folders = target === "all" ? checkable : [target];
+const targets = target === "all" ? checkable : [target];
 const [end] = selection;
 const pinned = selection.every((pin) => pin.lastIndexOf("@") > 0);
 if (
-  !folders.every((folder) => checkable.includes(folder)) ||
+  !targets.every((folder) => checkable.includes(folder)) ||
   selection.length === 0 ||
   (pinned ? target === "all" : !["minimum", "newest"].includes(end))
 ) {
   console.error(`${usage}\nPackages: ${checkable.join(", ")}`);
   process.exit(1);
 }
+
+const folders = since === undefined ? targets : affectedSince(since, targets);
+if (folders.length === 0) console.log(`No peer range affected since ${since}`);
 
 const pinnedVersions = () =>
   Object.fromEntries(
@@ -335,15 +375,30 @@ for (const folder of folders) {
     unresolved.push(`FAIL  ${folder}: ${error.message}`);
     continue;
   }
-  for (const versions of sets) {
-    const start = Date.now();
-    const passed = await check(folder, versions, pinned);
-    const seconds = Math.round((Date.now() - start) / 1000);
-    runs.push({ folder, versions, passed, seconds });
-  }
+  for (const versions of sets) runs.push({ folder, versions });
 }
 
-console.log("\nTo repeat one of these runs:");
+// The packages that need the most others take longest: started last, they would run alone.
+const queue = runs.toSorted(
+  (a, b) =>
+    withWorkspaceDependencies(b.folder).size -
+    withWorkspaceDependencies(a.folder).size,
+);
+const work = async () => {
+  while (queue.length > 0 && !interrupted) {
+    const run = queue.shift();
+    const start = Date.now();
+    run.passed = await check(run.folder, run.versions, pinned);
+    run.seconds = Math.round((Date.now() - start) / 1000);
+  }
+};
+// Each run keeps one to two cores busy. Four at once is what a GitHub runner has room for.
+await Promise.all(
+  Array.from({ length: Math.min(4, availableParallelism()) }, work),
+);
+if (interrupted) process.exit(1);
+
+if (runs.length > 0) console.log("\nTo repeat one of these runs:");
 for (const { folder, versions, passed, seconds } of runs)
   console.log(
     `${passed ? "ok  " : "FAIL"} ${`${seconds}s`.padStart(4)}  pnpm check:peers ${folder} ${pins(versions)}`,

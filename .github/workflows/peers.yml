@@ -38,10 +38,14 @@ jobs:
         with:
           # Scheduled runs start on main, which lags behind develop.
           ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
+          # HEAD^1 below: a PR is checked out as its merge into the base branch.
+          fetch-depth: 2
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check:peers all ${{ matrix.end }}
+      - run: >-
+          pnpm check:peers all ${{ matrix.end }}
+          ${{ github.event_name == 'pull_request' && '--since HEAD^1' || '' }}

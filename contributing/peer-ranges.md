@@ -8,8 +8,13 @@ version in a range, the oldest and the newest release are tested; those between 
 
 ```bash
 pnpm check:peers store-mobx minimum  # or newest
-pnpm check:peers all minimum         # every package, about 4 minutes
+pnpm check:peers all minimum         # every package, about 2 minutes
+pnpm check:peers all minimum --since origin/develop
 ```
+
+With `--since`, it checks only the packages whose own `package.json`, or that of a workspace package
+they need, changed since that ref. A change to a file the packages share, which the workflow below
+lists under `paths`, still checks them all. Up to four checks run at once.
 
 For each major in the range, the command:
 
@@ -42,10 +47,10 @@ prints its path, so you can debug there.
 
 The [Peer ranges workflow](../.github/workflows/peers.yml) runs both ends every Monday on
 `develop`, so a new upstream release is tested within a week, and on demand. A PR that changes a
-package manifest or the check itself runs the minimum end only, since a new release of a peer can
-break the newest end of any PR. A new release of a peer's types or of a transitive dependency can
-still affect it. Other PRs test the locked versions only. GitHub starts the weekly and on-demand
-runs only once the workflow is on `main`.
+package manifest or the check itself runs the minimum end only, with `--since`, since a new release
+of a peer can break the newest end of any PR. A new release of a peer's types or of a transitive
+dependency can still affect it. Other PRs test the locked versions only. GitHub starts the weekly
+and on-demand runs only once the workflow is on `main`.
 
 ## Changing a range
 
