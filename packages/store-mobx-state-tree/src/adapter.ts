@@ -49,9 +49,8 @@ export interface MobxStateTreeAdapterOptions {
    * - `'throw'`: throws MST's type check error, as MST's `typecheck` does. The engine hands it to
    *   `onError` with the source `'store'`; without `onError` it reaches the provider that
    *   delivered the change, and `connect()` throws it
-   * - `'skip'`: leaves the node as it is and reports nothing. What `applySnapshot` throws for a
-   *   state that passes the check, such as one with a map entry stored under another key than its
-   *   identifier, is still thrown
+   * - `'skip'`: leaves the node as it is and reports nothing. `applySnapshot` can still throw for a
+   *   state that passes the check, such as one with a map entry under another key than its identifier
    * - a function: called with MST's validation errors and the state, and the node is left as it
    *   is. What it throws goes where `'throw'`'s error goes
    *
@@ -87,8 +86,8 @@ const identifierIn = (
 };
 
 /**
- * The state tree node of `node` at `key`, if it holds one. Reads the value, so call it only where
- * the snapshot holds an object: a `types.reference`, a string there, throws if its target is gone.
+ * The state tree node of `node` at `key`, if it holds one. Call it only where the snapshot holds an
+ * object: reading a `types.reference`, a string there, throws if its target is gone.
  */
 const childNode = (
   node: IAnyStateTreeNode,
@@ -183,15 +182,9 @@ const listenToReorderedLists = <S extends JsonObjectInput>(
 };
 
 /**
- * Repairs what a failed apply of `next` left under `node`, whose snapshot was `before`, and
- * applying `before` does not, since the snapshot does not show it:
- * - A destroyed node. With type checking disabled, MST destroys a model whose identifier or type
- *   changes before it creates the new one. If that throws, the destroyed one stays in the tree,
- *   ignores local changes, and makes the next apply to it throw.
- * - A list item with a wrong path. MST gives each item it matches its new index before a later item
- *   throws, and `destroy(item)` then removes the item at that index instead.
- *
- * Also creates the instance of every node it looks at, which runs the hooks of new ones.
+ * Repairs what a failed apply of `next` broke under `node` and applying `before`, its old snapshot,
+ * does not, since no snapshot shows it: destroyed nodes and wrong list paths. Creates the instance
+ * of every node it looks at, which runs the hooks of new ones.
  */
 const repairNodes = (
   node: IAnyStateTreeNode,
@@ -212,6 +205,9 @@ const repairNodes = (
       repairNodes(child, value, applied[key]);
       continue;
     }
+    // With type checking disabled, MST destroys a model whose identifier or type changes before it
+    // creates the new one. If that throws, the destroyed one stays in the tree, ignores local
+    // changes, and makes the next apply to it throw.
     const env: unknown = hasEnv(node) ? getEnv(node) : undefined;
     applyPatch(node, {
       op: "replace",
@@ -220,7 +216,9 @@ const repairNodes = (
     });
   }
   if (!holdsNodes || !Array.isArray(before)) return;
-  // Without a patch listener, MST 7.4 and 8.0 skip an item that is the same, wrong path or not.
+  // MST gives items their new index before a later one throws, and `destroy(item)` removes what is
+  // at that index. Without a patch listener, MST 7.4 and 8.0 skip an item that is the same, wrong
+  // path or not.
   const stop = onPatch(node, () => {});
   try {
     applySnapshot(node, (node as unknown[]).slice());
@@ -230,26 +228,25 @@ const repairNodes = (
 };
 
 /**
- * The snapshots nodes had after a failed apply and its undoing. They equal the ones before, but MST
- * reports them as new. Taken for a local change, each would make the engine retry the apply, which
- * leaves another one, until MobX gives up after 100.
+ * The snapshots that undoing a failed apply left. MST reports them as new, though they equal the
+ * ones before. Taken for a local change, each would make the engine retry the apply, which leaves
+ * another one, until MobX gives up after 100.
  */
 const leftByFailedApply = new WeakSet<object>();
 
 /**
- * How MST's errors start for a value of a wrong type. Unlike others, such as the one for a map
- * entry under another key, they depend on nothing but the value.
+ * MST's errors for a value of a wrong type. Others, such as the one for a map entry under another
+ * key, depend on more than the value.
  */
 const TYPE_ERROR =
   /^\[mobx-state-tree\] (Error while converting|No matching type for union)/;
 
-/** An apply of `state` that threw a type error */
+/** An apply that threw a type error */
 interface Rejection<S> {
   /** The node's snapshot before the apply */
   before: S;
   state: S;
-  /** What does not fit the type in `state`; see `mismatches` */
-  mismatches: string;
+  mismatchPaths: string;
   error: Error;
 }
 
@@ -295,10 +292,13 @@ class MobxStateTreeAdapter<
       try {
         this.apply(state);
       } catch (error) {
-        if (error instanceof Error && TYPE_ERROR.test(error.message)) {
-          const mismatches = this.mismatches(state);
-          this.rejection = { before, state, mismatches, error };
-        }
+        if (error instanceof Error && TYPE_ERROR.test(error.message))
+          this.rejection = {
+            before,
+            state,
+            mismatchPaths: this.mismatchPaths(state),
+            error,
+          };
         this.restore(before, state);
         if (before === this.reported || leftByFailedApply.has(before))
           leftByFailedApply.add(getSnapshot(this.node));
@@ -308,14 +308,9 @@ class MobxStateTreeAdapter<
   }
 
   /**
-   * Whether MST would reject `state` for the same value again: it holds everything the rejected
-   * state changed, and the same values of it do not fit the type. Asking only whether it fits is
-   * not enough: in production, MST also applies values that do not, and what a value is checked
-   * against can change, with another key or with a type that loads later.
-   *
-   * The engine retries a failed apply with each local change. Applied and undone again, the state
-   * would create the nodes it removes again, and a hook of theirs that makes a local change later,
-   * as when it has loaded data, would keep that going without end.
+   * Whether MST would reject `state` for the same value again. The engine retries a failed apply
+   * with each local change. Each retry would create the removed nodes again, and a hook of theirs
+   * that makes a local change later, as when it has loaded data, would cause the next, without end.
    */
   private isSameRejection(state: S, rejection: Rejection<S>): boolean {
     const { before, state: rejected } = rejection;
@@ -325,14 +320,16 @@ class MobxStateTreeAdapter<
         !jsonEqual(state[key], rejected[key])
       )
         return false;
+    // Whether `state` fits the type does not tell: in production, MST also applies values that do
+    // not, and a rejected value can fit later, with another key or with a type that loads.
     return (
-      rejection.mismatches !== "" &&
-      this.mismatches(state) === rejection.mismatches
+      rejection.mismatchPaths !== "" &&
+      this.mismatchPaths(state) === rejection.mismatchPaths
     );
   }
 
   /** The paths of the values in `state` that do not fit the type; `""` if none are known */
-  private mismatches(state: S): string {
+  private mismatchPaths(state: S): string {
     const type = getType(this.node);
     try {
       return type
@@ -363,7 +360,7 @@ class MobxStateTreeAdapter<
       try {
         step();
       } catch {
-        // A hook may throw. The error to report is still the one of the apply.
+        // A hook may throw; the error to report is still the apply's.
       }
   }
 

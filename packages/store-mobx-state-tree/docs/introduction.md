@@ -191,27 +191,28 @@ const engine = syncStateTree(store, {
 Each error holds the rejected `value`, and the path to it as `context`; its type is exported as
 `SnapshotValidationError`. The check validates the whole state on every remote change.
 
-When `applySnapshot` itself throws, the error is thrown whatever the option, `"skip"` included, and
-the node goes back to the state it had. Some states that pass the check make it throw, such as one
-with a map entry stored under another key than its identifier. No reaction or snapshot listener sees
-what was applied before the throw; patch listeners hear of it and of its undoing. Some effects remain:
+When `applySnapshot` itself throws, the node goes back to the state it had, and the error is thrown
+whatever the option, `"skip"` included. A state that passes the check can make it throw too, such as
+one with a map entry stored under another key than its identifier. Reactions and snapshot listeners
+never see the partly applied state; patch listeners hear of it and of its undoing. Some effects
+remain:
 
-- A node the state had already removed or replaced is created again: its lifecycle hooks run, its
-  volatile state is lost, and an instance the app still holds is no longer in the tree. A map entry
-  comes back as the last one, and a `types.safeReference` from outside the synced node stays cleared.
+- Nodes the state had already removed or replaced are created again: their lifecycle hooks run, their
+  volatile state is lost, and instances the app still holds are no longer in the tree. A map entry
+  comes back last, and a `types.safeReference` from outside the synced node stays cleared.
 - Each local change retries the state. The retry leaves the node alone while MST would reject the
-  same value for its type. It creates nodes again after any other error, such as for a wrong map key,
-  from a hook or from a union dispatcher that returns no type, and after a change to a top-level key
-  that the state changed too. A hook that then stores a new value each time, such as a load time,
-  makes the next local change, so this can repeat without end.
+  same value for its type. After another error, such as from a wrong map key, a hook or a union
+  dispatcher that returns no type, or after a change to a top-level key the state changed too, it
+  creates the nodes again. If a hook then stores a new value each time, such as a load time, that is
+  the next local change, and this can repeat without end.
 - MST keeps the identifiers of nodes it created before the throw. Even after a peer fixes the state,
-  reading a `types.reference` to one of them throws. With a `types.safeReference` to one, applying the
-  fixed state throws, so sync stays stopped in both directions, also after a reconnect. Create the
+  reading a `types.reference` to one throws, and a `types.safeReference` to one makes applying the
+  fixed state throw, so sync stays stopped in both directions, also after a reconnect. Create the
   store again and sync the new one.
-- A `beforeDestroy` hook that throws can leave the node partly updated. A map entry that the node
-  already held under another key than its identifier stays removed, since MST refuses to add it.
-- On MST 7.1.0 with type checking disabled, a node inside a list item without an identifier can stay
-  broken if the app never read it. Each later state that changes it then throws a `TypeError`.
+- A `beforeDestroy` hook that throws can leave the node partly updated. A map entry the node already
+  held under another key than its identifier stays removed, since MST refuses to add it.
+- On MST 7.1.0 with type checking disabled, a node the app never read, inside a list item without an
+  identifier, can stay broken: each later state that changes it throws a `TypeError`.
 
 A state that fails the option's check is never applied, so it has none of these effects.
 
