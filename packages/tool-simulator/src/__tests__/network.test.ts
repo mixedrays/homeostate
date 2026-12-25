@@ -578,7 +578,63 @@ describe.each(backends)("%s peers that sync different keys", (_name, docs) => {
   });
 });
 
+/** A peer whose document records what it is handed, and emits and encodes what a test gives it. */
+const bytePeer = (encoded: Uint8Array = new Uint8Array()) => {
+  const received: number[][] = [];
+  let emit: (update: Uint8Array) => void = () => {};
+  const setup: PeerSetup = {
+    adapter: createZustandAdapter(createStore(() => ({}))),
+    backend: createMemoryBackend(),
+    doc: {
+      encode: () => encoded,
+      apply: (update) => {
+        received.push([...update]);
+      },
+      subscribe: (onUpdate) => {
+        emit = onUpdate;
+        return () => {};
+      },
+    },
+  };
+  return {
+    setup,
+    received,
+    emit: (update: Uint8Array) => emit(update),
+  };
+};
+
 describe("createNetwork", () => {
+  it.each([
+    ["a whole Buffer", () => Buffer.from([7])],
+    ["a Buffer subarray", () => Buffer.from([1, 7, 2]).subarray(1, 2)],
+  ])("delivers %s as it was emitted", async (_name, view) => {
+    network = createNetwork({ latency: 10, seed: 1 });
+    const [from, to] = [bytePeer(), bytePeer()];
+    network.addPeer(from.setup);
+    network.addPeer(to.setup);
+    await network.settle();
+    to.received.length = 0;
+
+    const update = view();
+    from.emit(update);
+    update.fill(9);
+    await network.settle();
+
+    expect(to.received).toEqual([[7]]);
+  });
+
+  it("delivers an encode() array as it was returned on linking", async () => {
+    network = createNetwork({ latency: 10, seed: 1 });
+    const scratch = new Uint8Array([7]);
+    const to = bytePeer();
+    network.addPeer(bytePeer(scratch).setup);
+    network.addPeer(to.setup);
+    scratch.fill(9);
+    await network.settle();
+
+    expect(to.received).toEqual([[7]]);
+  });
+
   it("holds each message for its latency", async () => {
     network = createNetwork({ latency: 10 });
     const a = addRecordingPeer(network);
