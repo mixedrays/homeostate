@@ -21,9 +21,11 @@ export type JotaiStore = ReturnType<typeof createStore>;
 /**
  * A writable atom that holds the whole synced state and accepts a full replacement.
  * `S` is inferred from the value only: a primitive atom's write also takes an updater, and an
- * `atomWithReset` atom's takes `RESET`, which must not widen the state.
+ * `atomWithReset` atom's takes `RESET`, which must not widen the state. The write's result is
+ * `any`: with `unknown`, Jotai before 2.17.1 rejects an atom whose write returns a value.
  */
-export type SyncedAtom<S> = WritableAtom<S, [NoInfer<S>], unknown>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type SyncedAtom<S> = WritableAtom<S, [NoInfer<S>], any>;
 
 class JotaiAdapter<S extends JsonObjectInput> implements StoreAdapter<S> {
   private atom: SyncedAtom<S>;

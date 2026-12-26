@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
   atom,
@@ -24,7 +25,30 @@ const errorsFrom = (mount: () => void): unknown[] => {
   return [];
 };
 
-describe("atomWithSync", () => {
+const jotai = createRequire(import.meta.url)("jotai/package.json") as {
+  version: string;
+};
+
+/** Whether the installed Jotai hands a new atom its store, as `atomWithSync` needs. */
+const givesStore =
+  jotai.version.localeCompare("2.11.1", undefined, { numeric: true }) >= 0;
+
+it.skipIf(givesStore)(
+  "throws on mount when Jotai does not give it the store",
+  () => {
+    const syncedAtom = atomWithSync(atom({ count: 0 }), {
+      backend: createMemoryBackend(),
+    });
+
+    expect(errorsFrom(() => createStore().sub(syncedAtom, () => {}))).toEqual([
+      expect.objectContaining({
+        message: expect.stringContaining("needs Jotai 2.12 or later") as string,
+      }),
+    ]);
+  },
+);
+
+describe.skipIf(!givesStore)("atomWithSync", () => {
   describe("lifetime", () => {
     it("connects when the atom is first mounted", () => {
       const counterAtom = atom<Counter>({ count: 0, label: "a" });
@@ -516,6 +540,9 @@ describe("atomWithSync", () => {
         todos: string[];
         filter: string;
       }>();
+      expectTypeOf(
+        createStore().set(syncedAtom, { todos: [], filter: "all" }),
+      ).toEqualTypeOf<unknown>();
     });
 
     it("types a record of utility atoms, and rejects atoms it cannot write", () => {

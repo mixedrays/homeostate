@@ -1,0 +1,51 @@
+name: Peer ranges
+
+# Checks both ends of every published peer range: contributing/peer-ranges.md.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - packages/*/package.json
+      - scripts/check-packages.mjs
+      - scripts/check-peers.mjs
+      - scripts/consumer.mts
+      - tsconfig.base.json
+      - tsconfig.test.json
+      - vitest.config.ts
+      - .github/workflows/peers.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # The "Version Packages" PR only bumps versions and writes changelogs: nothing to check.
+    if: github.head_ref != 'changeset-release/main'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # A new release of a peer can break the newest end of any PR, so PRs skip it.
+        end: ${{ fromJSON(github.event_name == 'pull_request' && '["minimum"]' || '["minimum", "newest"]') }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Scheduled runs start on main, which lags behind develop.
+          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
+          # HEAD^1 below: a PR is checked out as its merge into the base branch.
+          fetch-depth: 2
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: >-
+          pnpm check:peers all ${{ matrix.end }}
+          ${{ github.event_name == 'pull_request' && '--since HEAD^1' || '' }}
