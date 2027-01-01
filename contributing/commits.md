@@ -1,3 +1,7 @@
+---
+description: Commit message format, types and scopes
+---
+
 # Commits
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org).
@@ -36,7 +40,7 @@ Optional body: what changed and why.
 
 - Add `!` after the scope: `refactor(core)!: make filter key-only`.
 - Add a `BREAKING CHANGE: …` footer that says what changed and how to migrate.
-- Add a changeset that describes the break ([releasing.md](releasing.md)).
+- Add a changeset that describes the break ([Changesets](changesets.md)).
 
 ## Body
 
