@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "modular-docs": {
+      "commit": "b94fd8d65788298a2c924cd0a9d9f41fd92f96cb",
+      "computedHash": "b0cc72333534e59e04073452b189c75e08a628e2ee24b9c52ff3e14348d3f2ed",
+      "skillPath": "skills/engineering/modular-docs/SKILL.md",
+      "source": "mixedrays/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

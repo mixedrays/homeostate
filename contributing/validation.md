@@ -1,3 +1,7 @@
+---
+description: Checks to run before pushing
+---
+
 # Validation
 
 Run these before pushing; CI runs the same checks on every PR.
