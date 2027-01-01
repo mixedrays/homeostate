@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
   afterEach,
@@ -23,6 +22,7 @@ import {
 import { HomeostateDevtools, type DevtoolsSource } from "../index";
 import { serializeLog } from "../log-file";
 import { createNetworkLink } from "../network";
+import { act } from "./act";
 import { createTestDoc, createTestStore, tick } from "./helpers";
 
 interface State {

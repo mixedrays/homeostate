@@ -11,7 +11,8 @@ export type SyncedAtoms<R> = {
   [K in keyof R]: WritableAtom<
     ExtractAtomValue<R[K]>,
     [ExtractAtomValue<R[K]>],
-    unknown
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- as in `SyncedAtom`
+    any
   >;
 };
 

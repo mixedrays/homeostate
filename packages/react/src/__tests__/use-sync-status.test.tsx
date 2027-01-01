@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, StrictMode, useLayoutEffect, useState } from "react";
+import { StrictMode, useLayoutEffect, useState } from "react";
 import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -15,6 +15,7 @@ import {
   type MemoryBackend,
 } from "@homeostate/core/testing";
 import { useSyncStatus } from "../index";
+import { act } from "./act";
 
 beforeAll(() => {
   // @ts-expect-error React uses this global to enable act in a test environment.

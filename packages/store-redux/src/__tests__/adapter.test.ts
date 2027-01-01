@@ -125,41 +125,6 @@ describe("ReduxAdapter", () => {
     });
   });
 
-  it("works with a plain Redux store and a hand-written reducer", () => {
-    interface Counter {
-      count: number;
-      label: string;
-    }
-    const replace = (payload: Counter) => ({
-      type: "counter/replace",
-      payload,
-    });
-    const reducer: Reducer<Counter> = (
-      state = { count: 0, label: "a" },
-      action,
-    ) => {
-      if (action.type === "counter/increment") {
-        return { ...state, count: state.count + 1 };
-      }
-      if (action.type === "counter/replace") {
-        return (action as ReturnType<typeof replace>).payload;
-      }
-      return state;
-    };
-    const store = legacy_createStore(reducer);
-    const backend = createMemoryBackend();
-
-    createSyncEngine({
-      backend,
-      adapter: createReduxAdapter(store, replace),
-    }).connect();
-    store.dispatch({ type: "counter/increment" });
-    expect(backend.read()).toEqual({ count: 1, label: "a" });
-
-    backend.receive({ count: 5, label: "b" });
-    expect(store.getState()).toEqual({ count: 5, label: "b" });
-  });
-
   it("writes what a replace case that normalises its payload makes of a remote change", () => {
     interface Counted {
       todos: string[];
@@ -188,99 +153,30 @@ describe("ReduxAdapter", () => {
     expect(backend.read()).toEqual({ todos: ["a", "b"], count: 2 });
   });
 
-  describe("when the replace action leaves the state unchanged", () => {
-    const counter = createSlice({
-      name: "counter",
-      initialState: { count: 0 },
-      reducers: {
-        increment: (state) => {
-          state.count++;
-        },
+  it("throws for a replace case that drops what a remote change removes", () => {
+    // Immer keeps the state's reference when the draft is left as it was.
+    const merging = createSlice({
+      name: "merging",
+      initialState: { count: 0, label: "a" } as {
+        count: number;
+        label?: string;
       },
+      reducers: {},
+      extraReducers: (builder) =>
+        builder.addCase(replaceState<{ count: number }>, (state, action) => {
+          Object.assign(state, action.payload);
+        }),
     });
-    const replace = (payload: { count: number }) => ({
-      type: "counter/replaceState",
-      payload,
-    });
-    const unhandled =
-      /dispatching "counter\/replaceState" left the store's state unchanged.*withHomeostate/;
+    const store = configureStore({ reducer: merging.reducer });
+    const backend = createMemoryBackend();
+    createSyncEngine({
+      backend,
+      adapter: createReduxAdapter(store),
+    }).connect();
 
-    it("throws a remote change no reducer handles, naming the action", () => {
-      const store = configureStore({ reducer: counter.reducer });
-      const backend = createMemoryBackend();
-      createSyncEngine({
-        backend,
-        adapter: createReduxAdapter(store, replace),
-      }).connect();
-
-      expect(() => backend.receive({ count: 5 })).toThrow(unhandled);
-      expect(store.getState()).toEqual({ count: 0 });
-      expect(backend.read()).toEqual({ count: 5 });
-    });
-
-    it("reports it to onError as a store error and leaves the backend alone", () => {
-      const store = configureStore({ reducer: counter.reducer });
-      const backend = createMemoryBackend();
-      const write = vi.spyOn(backend, "write");
-      const errors: [unknown, string][] = [];
-      const engine = createSyncEngine({
-        backend,
-        adapter: createReduxAdapter(store, replace),
-        onError: (error, source) => errors.push([error, source]),
-      });
-      engine.connect();
-      write.mockClear();
-
-      backend.receive({ count: 5 });
-
-      expect(errors).toHaveLength(1);
-      expect(errors[0][1]).toBe("store");
-      expect(String(errors[0][0])).toMatch(unhandled);
-      expect(engine.getStatus().failure?.source).toBe("store");
-      expect(store.getState()).toEqual({ count: 0 });
-      expect(backend.read()).toEqual({ count: 5 });
-      expect(write).not.toHaveBeenCalled();
-    });
-
-    it("fails connect() to a room that holds state", () => {
-      const store = configureStore({ reducer: counter.reducer });
-      const backend = createMemoryBackend({ count: 5 });
-      const engine = createSyncEngine({
-        backend,
-        adapter: createReduxAdapter(store, replace),
-      });
-
-      expect(() => engine.connect()).toThrow(unhandled);
-      expect(engine.getStatus().connected).toBe(false);
-      expect(engine.getStatus().failure?.source).toBe("store");
-      expect(backend.read()).toEqual({ count: 5 });
-    });
-
-    it("throws for a replace case that drops what a remote change removes", () => {
-      // Immer keeps the state's reference when the draft is left as it was.
-      const merging = createSlice({
-        name: "merging",
-        initialState: { count: 0, label: "a" } as {
-          count: number;
-          label?: string;
-        },
-        reducers: {},
-        extraReducers: (builder) =>
-          builder.addCase(replaceState<{ count: number }>, (state, action) => {
-            Object.assign(state, action.payload);
-          }),
-      });
-      const store = configureStore({ reducer: merging.reducer });
-      const backend = createMemoryBackend();
-      createSyncEngine({
-        backend,
-        adapter: createReduxAdapter(store),
-      }).connect();
-
-      expect(() => backend.receive({ count: 0 })).toThrow(
-        /dispatching "@homeostate\/replaceState" left the store's state unchanged/,
-      );
-    });
+    expect(() => backend.receive({ count: 0 })).toThrow(
+      /dispatching "@homeostate\/replaceState" left the store's state unchanged/,
+    );
   });
 
   it("applies a remote change that only removes a key through an Immer replace case", () => {

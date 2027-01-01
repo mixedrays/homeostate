@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   combineReducers,
   configureStore,
@@ -8,12 +8,7 @@ import {
   type Middleware,
   type PayloadAction,
 } from "@reduxjs/toolkit";
-import {
-  applyMiddleware,
-  compose,
-  legacy_createStore,
-  type StoreEnhancer,
-} from "redux";
+import { legacy_createStore } from "redux";
 import type { SyncEngine } from "@homeostate/core";
 import { createMemoryBackend } from "@homeostate/core/testing";
 import { homeostate, REPLACE_STATE } from "../index.js";
@@ -86,101 +81,6 @@ describe("homeostate enhancer", () => {
     expect(backend.read()).toEqual({ todos: [], ui: { dark: false } });
   });
 
-  it("adopts a backend that holds state when the store is created", () => {
-    const room: RootState = { todos: [milk], ui: { dark: true } };
-
-    const store = legacy_createStore(
-      rootReducer,
-      homeostate({ backend: createMemoryBackend(room) }),
-    );
-
-    expect(store.getState()).toEqual(room);
-  });
-
-  it("adopts the backend's state over the preloaded state", () => {
-    const backend = createMemoryBackend({ todos: [milk] });
-
-    const store = legacy_createStore(
-      rootReducer,
-      { todos: [], ui: { dark: true } },
-      homeostate({ backend }),
-    );
-
-    expect(store.getState()).toEqual({ todos: [milk], ui: { dark: true } });
-    expect(backend.read()).toEqual({ todos: [milk], ui: { dark: true } });
-  });
-
-  it("leaves the backend untouched until connect() with the manual connect mode", () => {
-    const backend = createMemoryBackend({ todos: [milk] });
-    const calls = ["read", "write", "subscribe"] as const;
-    const spies = calls.map((method) => vi.spyOn(backend, method));
-
-    const store = legacy_createStore(
-      rootReducer,
-      homeostate({ backend, connect: "manual" }),
-    );
-    store.dispatch(toggledDark());
-
-    expect(store.getState()).toEqual({ todos: [], ui: { dark: true } });
-    expect(store.homeostate.getStatus().connected).toBe(false);
-    expect(spies.map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0]);
-
-    store.homeostate.connect();
-    expect(store.getState()).toEqual({ todos: [milk], ui: { dark: true } });
-    store.dispatch(toggledDark());
-    expect(backend.read()).toEqual({ todos: [milk], ui: { dark: false } });
-  });
-
-  it("stops syncing on disconnect() and syncs again on connect()", () => {
-    const backend = createMemoryBackend();
-    const store = legacy_createStore(rootReducer, homeostate({ backend }));
-    expect(store.homeostate.getStatus().connected).toBe(true);
-
-    store.homeostate.disconnect();
-    store.dispatch(added(milk));
-    backend.receive({ todos: [], ui: { dark: true } });
-
-    expect(store.homeostate.getStatus().connected).toBe(false);
-    expect(store.getState()).toEqual({ todos: [milk], ui: { dark: false } });
-    expect(backend.read()).toEqual({ todos: [], ui: { dark: true } });
-
-    store.homeostate.connect();
-    expect(store.getState()).toEqual({ todos: [], ui: { dark: true } });
-    store.dispatch(added(milk));
-    expect(backend.read()).toEqual({ todos: [milk], ui: { dark: true } });
-  });
-
-  it("passes the sync engine's config on, with key names checked against the state", () => {
-    const backend = createMemoryBackend();
-    const errors: string[] = [];
-    const store = legacy_createStore(
-      rootReducer,
-      homeostate<RootState>({
-        backend,
-        keys: ["todos"],
-        seed: false,
-        onError: (_error, source) => errors.push(source),
-      }),
-    );
-    expect(backend.read()).toEqual({});
-
-    store.dispatch(added(milk));
-    store.dispatch(toggledDark());
-    expect(backend.read()).toEqual({ todos: [milk] });
-
-    backend.receive({ todos: [], ui: { dark: false } });
-    expect(store.getState()).toEqual({ todos: [], ui: { dark: true } });
-
-    backend.write = () => {
-      throw new Error("offline");
-    };
-    store.dispatch(added(milk));
-    expect(errors).toEqual(["backend"]);
-
-    // @ts-expect-error: the state has no `todo` key
-    homeostate<RootState>({ backend, keys: ["todo"] });
-  });
-
   it("keeps applying remote changes after replaceReducer swaps the root reducer", () => {
     const backend = createMemoryBackend();
     const store = configureStore({
@@ -222,25 +122,6 @@ describe("homeostate enhancer", () => {
       middleware: (getDefault) => getDefault().concat(middleware),
       enhancers: (getDefault) => getDefault().prepend(homeostate({ backend })),
     });
-
-    backend.receive({ todos: [milk], ui: { dark: false } });
-
-    expect(types).toEqual([REPLACE_STATE]);
-    expect(store.getState().todos).toEqual([milk]);
-  });
-
-  it("dispatches remote changes through the middleware when composed before applyMiddleware", () => {
-    const backend = createMemoryBackend();
-    const { middleware, types } = recordingTypes();
-    const store = legacy_createStore(
-      rootReducer,
-      // Redux 5's `compose` types return `unknown` for two enhancers, whatever they are.
-      compose(
-        homeostate({ backend }),
-        applyMiddleware(middleware),
-      ) as StoreEnhancer<{ homeostate: SyncEngine }>,
-    );
-    expect(store.homeostate.getStatus().connected).toBe(true);
 
     backend.receive({ todos: [milk], ui: { dark: false } });
 

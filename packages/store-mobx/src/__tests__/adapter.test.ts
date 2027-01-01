@@ -4,12 +4,10 @@ import {
   makeAutoObservable,
   makeObservable,
   observable,
-  observableRef,
-  observableShallow,
-  observableStruct,
   reaction,
   runInAction,
 } from "mobx";
+import * as mobx from "mobx";
 import { createSyncEngine, type StoreAdapter } from "@homeostate/core";
 import { describeStoreAdapter } from "@homeostate/core/conformance";
 import {
@@ -33,6 +31,11 @@ describeStoreAdapter("MobX", (initial) => {
       }),
   };
 });
+
+/** `observable.ref` and the like in MobX 6, which MobX 7 exports as `observableRef` instead. */
+const annotation = (kind: "Ref" | "Shallow" | "Struct") =>
+  ((mobx as Record<string, unknown>)[`observable${kind}`] ??
+    Reflect.get(observable, kind.toLowerCase())) as typeof observable;
 
 interface Todo {
   id: string;
@@ -600,7 +603,7 @@ describe("MobxAdapter", () => {
       expect(backend.read()).toEqual({ title: "Week", later: 1 });
     });
 
-    it("accepts observable, observableRef, observableShallow and observableStruct fields", () => {
+    it("accepts deep, ref, shallow and struct observable fields", () => {
       class Annotated {
         deep: Todo[] = [];
         ref = { id: "1" };
@@ -609,9 +612,9 @@ describe("MobxAdapter", () => {
         constructor() {
           makeObservable(this, {
             deep: observable,
-            ref: observableRef,
-            shallow: observableShallow,
-            struct: observableStruct,
+            ref: annotation("Ref"),
+            shallow: annotation("Shallow"),
+            struct: annotation("Struct"),
           });
         }
       }
