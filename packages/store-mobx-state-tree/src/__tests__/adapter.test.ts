@@ -105,6 +105,20 @@ describe("MobxStateTreeAdapter", () => {
   });
 });
 
+it("empties a list of references that point at nothing", () => {
+  const Item = types.model({ id: types.identifier });
+  const store = types
+    .model({
+      items: types.array(Item),
+      recent: types.array(types.reference(Item)),
+    })
+    .create({ recent: ["gone"] });
+
+  createMobxStateTreeAdapter(store).setState({ items: [], recent: [] });
+
+  expect(getSnapshot(store)).toEqual({ items: [], recent: [] });
+});
+
 describe("a remotely reordered list", () => {
   const size = 1000;
   const items = Array.from({ length: size }, (_, i) => ({

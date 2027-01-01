@@ -1,3 +1,7 @@
+---
+description: What a peer range promises, and how to check and change it
+---
+
 # Peer ranges
 
 The `peerDependencies` in each [`packages/*/package.json`](../packages) are the only list of the
@@ -62,6 +66,6 @@ and on-demand runs only once the workflow is on `main`.
 - **A feature needs a later version than the rest of the package**: keep the range, throw an
   error that names the version, and test that error, as `atomWithSync` in `store-jotai` does.
 
-A changed range needs a changeset for its package ([releasing.md](releasing.md)). Use `minor` when
+A changed range needs a changeset for its package ([Changesets](changesets.md)). Use `minor` when
 it drops versions, and say what fails on them. Update the versions in the package's README and
 docs introduction.

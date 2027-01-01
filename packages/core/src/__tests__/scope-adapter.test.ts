@@ -258,7 +258,7 @@ describe("scopeAdapter", () => {
       expect(backend.read()).toEqual({ title: "doc" });
     });
 
-    it("lets a returning slice overwrite the room, with what peers wrote meanwhile", () => {
+    it("merges a returning slice with what peers wrote meanwhile", () => {
       const store = createTestStore<Optional>({
         doc: { title: "doc" },
         count: 0,
@@ -271,10 +271,12 @@ describe("scopeAdapter", () => {
       }).connect();
       store.setState({ count: 0 });
 
-      backend.receive({ title: "peer" });
+      backend.receive({ title: "peer", body: "peer" });
       store.setState({ doc: { title: "returned" }, count: 0 });
 
-      expect(backend.read()).toEqual({ title: "returned" });
+      const merged = { title: "returned", body: "peer" };
+      expect(backend.read()).toEqual(merged);
+      expect(store.getState()).toEqual({ doc: merged, count: 0 });
     });
 
     it("connects with a get that falls back to an empty object", () => {

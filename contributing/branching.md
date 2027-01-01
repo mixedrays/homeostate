@@ -1,10 +1,14 @@
+---
+description: Branch roles, naming, merging and following up on a PR
+---
+
 # Branching
 
 | Branch                   | Role                                                                          |
 | ------------------------ | ----------------------------------------------------------------------------- |
 | `main`                   | Released code. It changes only through PRs from `develop` and the release PR. |
 | `develop`                | Integration branch. Every topic branch merges into it.                        |
-| `changeset-release/main` | Version Packages PR, opened by CI ([releasing.md](releasing.md)).             |
+| `changeset-release/main` | Version Packages PR, opened by CI ([Releasing](releasing.md#flow)).           |
 
 ## Topic branches
 

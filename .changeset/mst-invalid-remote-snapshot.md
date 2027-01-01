@@ -16,5 +16,6 @@ type as `MobxStateTreeAdapterOptions`.
 Without the option nothing changes: in development `applySnapshot` throws, and with type checking
 disabled, as in production, it applies some invalid values unchecked, puts a default in place of
 others and throws for the rest, as the package's docs describe. A state the node rejects, with or
-without the option, stays in the room, and the next local change writes the node's state over it,
-losing the peer's changes; peers on different versions of the model need a migration strategy.
+without the option, stays in the room. After a skipped one, the next local change writes the node's
+state over it, losing the peer's changes. After one that threw, local changes stay unsent until the
+merged state fits the model. Peers on different versions of the model need a migration strategy.

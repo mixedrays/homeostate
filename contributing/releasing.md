@@ -1,14 +1,16 @@
+---
+description: How packages are versioned and published, and what CI does
+---
+
 # Releasing
 
 Each package under `packages/` is versioned and published on its own with
 [Changesets](https://changesets.dev), and gets its own `CHANGELOG.md`, tag
-(`@homeostate/core@0.1.0`) and GitHub release. Packages under `apps/` are private and are
-never versioned or published.
+(`@homeostate/core@0.1.0`) and GitHub release.
 
 ## Flow
 
-1. In the PR with the change, run `pnpm changeset`, pick the changed packages and bump types, and
-   write the summary that goes into the changelog. Commit the generated `.changeset/*.md` file.
+1. Each PR that changes a package adds a [changeset](changesets.md).
 2. On merge to `main`, the Version Packages workflow opens (or updates) a
    `chore(release): version packages` PR that bumps versions and writes the changelogs.
 3. Merge that PR, then locally:
@@ -44,7 +46,7 @@ every dependent as well.
 | File                            | Runs                                                      | Does                                                                  |
 | ------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------- |
 | `.changeset/config.json`        |                                                           | Changesets config: public npm access, `main` as base branch           |
-| `.github/workflows/ci.yml`      | every PR and push to main                                 | `format:check`, `lint`, `typecheck`, `test`                           |
+| `.github/workflows/ci.yml`      | every PR and push to main                                 | the checks in [Validation](validation.md)                             |
 | `.github/workflows/peers.yml`   | weekly, on demand, and PRs that change a package manifest | checks both ends of every [peer range](peer-ranges.md)                |
 | `.github/workflows/version.yml` | push to main                                              | opens or updates the Version Packages PR                              |
 | `.github/workflows/docs.yml`    | every PR and push to main                                 | builds the docs site; deploys it to Cloudflare Pages from main        |

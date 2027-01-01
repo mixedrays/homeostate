@@ -29,9 +29,15 @@ export const createSyncScheduler = ({
   const runPendingApply = (): void => {
     if (!applyPending) return;
     applyPending = false;
-    const mergeLocal = queuedWrite !== null;
+    const waiting = queuedWrite;
     queuedWrite = null;
-    apply(mergeLocal);
+    try {
+      apply(waiting !== null);
+    } catch (error) {
+      // The queued write still runs, as the retry.
+      queuedWrite ??= waiting;
+      throw error;
+    }
   };
 
   const runWrite = (): void => {
@@ -76,11 +82,16 @@ export const createSyncScheduler = ({
       queueMicrotask(flush);
     },
 
-    /** Finish both changes before disconnecting. Old flushes must do nothing on reconnect. */
-    finish: (): void => {
+    /**
+     * Finish both changes before disconnecting, and retry a remote change the store missed, which
+     * sends the local changes it held back. Old flushes must do nothing on reconnect.
+     */
+    finish: (missedRemote: boolean): void => {
       scheduledFlush = null;
       try {
-        guarded(queuedWrite === null ? runPendingApply : runWrite);
+        guarded(
+          queuedWrite === null && !missedRemote ? runPendingApply : runWrite,
+        );
       } finally {
         queuedWrite = null;
       }

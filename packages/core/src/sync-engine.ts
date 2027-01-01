@@ -91,6 +91,10 @@ const keptObjects = (
   return kept;
 };
 
+/** What tells two errors apart, as the store and the backend may throw anything. */
+const messageOf = (error: unknown): unknown =>
+  error instanceof Error ? error.message : error;
+
 /** Whether `state` holds a function at `key`, such as an action, which stays local. */
 const holdsFunction = (state: object, key: string): boolean =>
   hasOwn(state, key) && typeof (state as Plain)[key] === "function";
@@ -185,6 +189,16 @@ export function createSyncEngine<S extends JsonObjectInput>(
   /** The side whose call threw the error now on its way out of the engine; see `call`. */
   let thrownBy: SyncErrorSource | undefined;
   let warnedSurrogates = false;
+  /** Set while an error is reported, during which `onError` may change the store. */
+  let reporting = false;
+  /**
+   * The last error reported since the engine recovered: `state` is the store's synced state as the
+   * report left it, or `undefined` if it could not be read, and `isSecond` whether it was a second
+   * error for that state; see `alreadyReported`.
+   */
+  let lastReport: { state: Plain | undefined; isSecond: boolean } | null = null;
+  /** Whether the error on its way out is such a second one. */
+  let isSecondError = false;
 
   const call = <T>(source: SyncErrorSource, run: () => T): T => {
     try {
@@ -207,9 +221,19 @@ export function createSyncEngine<S extends JsonObjectInput>(
     } catch (error) {
       const source = thrownBy;
       thrownBy = undefined;
-      status.fail(error, source);
-      if (onError === undefined || source === undefined) throw error;
-      onError(error, source);
+      lastReport = { state: undefined, isSecond: isSecondError };
+      isSecondError = false;
+      const nested = reporting;
+      reporting = true;
+      try {
+        status.fail(error, source);
+        if (onError === undefined || source === undefined) throw error;
+        onError(error, source);
+      } finally {
+        reporting = nested;
+        // `null` if `onError` made the engine recover.
+        if (lastReport !== null) lastReport.state = storedState();
+      }
     }
   };
 
@@ -245,6 +269,31 @@ export function createSyncEngine<S extends JsonObjectInput>(
 
   const readStore = (): S =>
     call("store", () => expectState(adapter.getState()));
+
+  /** The store's synced state, for work that follows an error, which its own must not hide. */
+  const storedState = (): Plain | undefined => {
+    try {
+      return filterState(expectState(adapter.getState()));
+    } catch {
+      return undefined;
+    }
+  };
+
+  /**
+   * Whether to keep quiet about the `error` a retry before a local write threw. An `onError` that
+   * records errors in the store would otherwise cause reports without end. Until a synced key
+   * changes, only one other error is reported, since each message may quote the store's state.
+   */
+  const alreadyReported = (error: unknown): boolean => {
+    const { failure } = status.get();
+    if (failure === null || lastReport === null) return false;
+    if (!reporting && !jsonEqual(storedState(), lastReport.state)) return false;
+    isSecondError =
+      !lastReport.isSecond &&
+      (failure.source !== thrownBy ||
+        messageOf(failure.error) !== messageOf(error));
+    return !isSecondError;
+  };
 
   /**
    * Builds the next store state from `current`, whose synced part `synced` becomes `target`.
@@ -320,15 +369,32 @@ export function createSyncEngine<S extends JsonObjectInput>(
   };
 
   /**
-   * Gives the store what it reads from `held`, then writes back what the store changed. With
-   * `keepLocalOnly` (connect), synced keys the backend lacks stay; with `base`, an unwritten local
-   * change is merged in and written.
+   * Records that the store lacks a remote change, since applying it threw. A `setState` that threw,
+   * `given` the synced state `to` in place of `from`, may have changed the store all the same, as
+   * when a store subscriber throws, and what it changed is no local change.
    */
-  const applyRemote = (
-    held: Plain,
-    keepLocalOnly: boolean,
-    base?: Plain,
+  const recordFailedApply = (
+    { held, agreed }: RemoteChange,
+    given: { from: Plain; to: Plain } | undefined,
   ): void => {
+    const taken = given && storedState();
+    state.recordMissed(agreed, taken ?? {});
+    if (given === undefined || taken === undefined) return;
+    const moved = mergeConcurrent(given.from, taken, agreed ?? given.from, {
+      text: backend.text,
+    }) as Plain;
+    // A key the store took as given differs from the backend's only by local changes.
+    const partial = changedPaths(given.to, taken).map(([key]) => [key]);
+    state.recordAgreed(withValuesAt(held, moved, partial));
+  };
+
+  /**
+   * Gives the store what it reads from `held`, then writes back what the store changed. With
+   * `keepLocalOnly` (connect), synced keys the backend lacks stay; with `mergeLocal`, an unwritten
+   * local change is merged in and written.
+   */
+  const applyRemote = (change: RemoteChange, keepLocalOnly = false): void => {
+    const { held, agreed, mergeLocal } = change;
     let current: S;
     let synced: Plain;
     let target: Plain;
@@ -338,37 +404,59 @@ export function createSyncEngine<S extends JsonObjectInput>(
     /** Whether `target` holds a local change the backend lacks. */
     let local = false;
     const keysBefore = state.heldKeys;
+    /** The synced state `setState` replaces and the one it gives the store, once called. */
+    let given: { from: Plain; to: Plain } | undefined;
     applyingRemote = true;
     try {
       current = readStore();
       synced = filterState(current);
       const remote = filterRemote(held, current);
       if (keepLocalOnly) target = { ...synced, ...remote };
-      else if (base === undefined) target = remote;
+      else if (!mergeLocal || agreed === undefined) target = remote;
       else {
-        const merged = mergeLocalChange(base, current, synced, remote);
+        const merged = mergeLocalChange(agreed, current, synced, remote);
         local = !jsonEqual(merged, remote);
         target = local ? merged : remote;
       }
       ({ next, patched } = mergeStates(current, synced, target));
-      if (next !== current) call("store", () => adapter.setState(next));
-      else if (!local) {
+      if (next !== current) {
+        given = { from: synced, to: patched };
+        call("store", () => adapter.setState(next));
+      } else if (!local) {
         state.recordHeldKeys(synced);
         // Nothing changed, so `synced` equals `target`.
         state.recordStoreObjects(held, synced);
         return;
       }
+    } catch (error) {
+      recordFailedApply(change, given);
+      throw error;
     } finally {
       applyingRemote = false;
     }
     const after = readStore();
-    // A store that ignored the change entirely, such as one whose `setState` drops remote
-    // state without throwing, would otherwise write its old state back over every peer's.
-    if (after === current && next !== current) {
+    // A store that ignored the change, as when its `setState` drops it without throwing, would
+    // otherwise write its old state back over every peer's. One that lacks only keys it did not
+    // hold took what it could.
+    if (
+      after === current &&
+      changedPaths(patched, synced).some(([key]) => hasOwn(synced, key))
+    ) {
       state.recordHeldKeys(synced);
+      // A key the backend lacks, as without `seed`, was never agreed on.
+      const shared = Object.entries(synced).filter(([key]) =>
+        hasOwn(held, key),
+      );
+      state.recordIgnored(agreed ?? Object.fromEntries(shared), local);
       return;
     }
     const applied = readWellFormed(after, patched);
+    // A newer remote change arrived meanwhile and failed to reach the store. Its retry writes what
+    // the store changed; writing it now would revert that change.
+    if (state.missedRemote) {
+      if (!local) state.recordAgreed({ ...held, ...applied });
+      return;
+    }
     if (local) {
       writeLocalChange(applied, [...keysBefore, ...Object.keys(synced)]);
       return;
@@ -389,7 +477,8 @@ export function createSyncEngine<S extends JsonObjectInput>(
     // Writing these would only make the peer change them again, and so on forever. The store
     // keeps its values for them, which differ from the backend's.
     if (stopped.length > 0) reportLoop(stopped);
-    if (stopped.length === paths.length) return;
+    if (stopped.length === paths.length)
+      return state.recordAgreed({ ...held, ...applied });
     const written =
       stopped.length === 0 ? applied : withValuesAt(applied, target, stopped);
     state.writeBack(
@@ -397,6 +486,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
       paths
         .filter((path) => path.length === 1 && !hasOwn(written, path[0]))
         .map(([key]) => key),
+      applied,
     );
   };
 
@@ -407,7 +497,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
   const writeLocalChange = (applied: Plain, held: Iterable<string>): void => {
     loops.restart();
     const removed = [...new Set(held)].filter((key) => !hasOwn(applied, key));
-    state.writeBack(applied, removed);
+    state.writeBack(applied, removed, applied);
   };
 
   /**
@@ -425,9 +515,17 @@ export function createSyncEngine<S extends JsonObjectInput>(
     status.keepFailure();
   };
 
-  const applyChange = ({ held, base }: RemoteChange): void => {
-    applyRemote(held, false, base);
-    status.emit("remote");
+  const emitSynced = (event: "local" | "remote"): void => {
+    // A remote change that arrived during the work may have failed, and still waits for its retry.
+    if (state.missedRemote) status.keepFailure();
+    // The failure may still stand, as for a stopped write loop, but covers no later error.
+    else lastReport = null;
+    status.emit(event);
+  };
+
+  const applyChange = (change: RemoteChange): void => {
+    applyRemote(change);
+    emitSynced("remote");
   };
 
   const scheduler = createSyncScheduler({
@@ -436,12 +534,18 @@ export function createSyncEngine<S extends JsonObjectInput>(
     guarded,
     apply: (mergeLocal) => applyChange(state.readRemote(mergeLocal)),
     write: (pending) => {
-      // An apply writes the merged local change and keeps an ignoring store's stale state out.
-      const unseen = state.readBeforeWrite(pending);
-      if (unseen !== undefined) return applyChange(unseen);
+      try {
+        // An apply writes the merged local change and keeps an ignoring store's stale state out.
+        const unseen = state.readBeforeWrite(pending);
+        if (unseen !== undefined) return applyChange(unseen);
+      } catch (error) {
+        // A pending change is a new one, not the one the last report told of.
+        if (!pending && alreadyReported(error)) return;
+        throw error;
+      }
       loops.restart();
       state.writeLocal(readWellFormed(readStore(), state.lastSynced));
-      status.emit("local");
+      emitSynced("local");
     },
   });
 
@@ -472,7 +576,8 @@ export function createSyncEngine<S extends JsonObjectInput>(
       thrownBy = undefined;
       connecting = true;
       try {
-        applyRemote(state.reconcile(seedMissing), true);
+        const held = state.reconcile(seedMissing);
+        applyRemote({ held, agreed: undefined, mergeLocal: false }, true);
         backendUnsubscribe = call("backend", () =>
           backend.subscribe(() => scheduler.onRemoteChange()),
         );
@@ -499,7 +604,7 @@ export function createSyncEngine<S extends JsonObjectInput>(
       if (!status.isConnected()) return;
 
       try {
-        scheduler.finish();
+        scheduler.finish(state.missedRemote);
       } finally {
         unsubscribeAll();
         // A disconnected engine hears no remote change, so it reads the backend again on connect.
